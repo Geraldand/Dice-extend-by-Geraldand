@@ -1,0 +1,147 @@
+import OBR from "@owlbear-rodeo/sdk";
+import { useEffect, useRef } from "react";
+import { useDiceRollStore } from "../dice/store";
+import { getDieFromDice } from "../helpers/getDieFromDice";
+import { getPluginId } from "./getPluginId";
+import { RoomRollHistory, DiceGroupHistory } from "../controls/history";
+import { getCombinedDiceValue } from "../helpers/getCombinedDiceValue";
+import { isDie } from "../types/Die";
+import { Dice, isDice } from "../types/Dice";
+
+// Helper function to extract grouped dice structure from a roll
+function extractDiceGroups(
+  roll: Dice,
+  rollValues: Record<string, number | null>
+): DiceGroupHistory[] {
+  const groups: DiceGroupHistory[] = [];
+
+  for (const dieOrDice of roll.dice) {
+    if (isDie(dieOrDice)) {
+      groups.push({
+        combination: "SUM",
+        dice: [
+          {
+            id: dieOrDice.id,
+            type: dieOrDice.type,
+            style: dieOrDice.style,
+            value: rollValues[dieOrDice.id] || 0,
+          },
+        ],
+      });
+    } else if (isDice(dieOrDice)) {
+      const innerDice = getDieFromDice(dieOrDice).map((d) => ({
+        id: d.id,
+        type: d.type,
+        style: d.style,
+        value: rollValues[d.id] || 0,
+      }));
+      groups.push({
+        combination: dieOrDice.combination || roll.combination || "SUM",
+        dice: innerDice,
+      });
+    }
+  }
+
+  if (groups.length === 0) {
+    const allDice = getDieFromDice(roll).map((d) => ({
+      id: d.id,
+      type: d.type,
+      style: d.style,
+      value: rollValues[d.id] || 0,
+    }));
+    groups.push({
+      combination: roll.combination || "SUM",
+      dice: allDice,
+    });
+  }
+
+  return groups;
+}
+
+export function DiceRollSync() {
+  const prevIds = useRef<string[]>([]);
+  const isRollFinished = useRef(false);
+
+  useEffect(
+    () =>
+      useDiceRollStore.subscribe((state) => {
+        let changed = false;
+
+        const currentIsFinished =
+          state.roll !== null &&
+          Object.keys(state.rollValues).length > 0 &&
+          Object.values(state.rollValues).every((value) => value !== null);
+
+        if (!currentIsFinished) {
+          isRollFinished.current = false;
+        }
+
+        if (!state.roll) {
+          changed = true;
+          prevIds.current = [];
+          isRollFinished.current = false;
+        } else {
+          const ids = getDieFromDice(state.roll).map((die) => die.id);
+          if (prevIds.current.length !== ids.length) {
+            changed = true;
+          } else if (!ids.every((id, index) => id === prevIds.current[index])) {
+            changed = true;
+          } else if (currentIsFinished && !isRollFinished.current) {
+            changed = true;
+          }
+          prevIds.current = ids;
+        }
+
+        if (changed) {
+          const throws = state.roll?.hidden ? undefined : state.rollThrows;
+          const values = state.roll?.hidden ? undefined : state.rollValues;
+          const transforms = state.roll?.hidden
+            ? undefined
+            : state.rollTransforms;
+
+          OBR.player.setMetadata({
+            [getPluginId("roll")]: state.roll,
+            [getPluginId("rollThrows")]: throws,
+            [getPluginId("rollValues")]: values,
+            [getPluginId("rollTransforms")]: transforms,
+          });
+
+          if (currentIsFinished && !isRollFinished.current && state.roll && !state.roll.hidden) {
+            isRollFinished.current = true;
+
+            const currentRoll = state.roll;
+            const groups = extractDiceGroups(currentRoll, state.rollValues);
+            const diceTotal = getCombinedDiceValue(currentRoll, state.rollValues as Record<string, number>) ?? 0;
+            const bonus = currentRoll.bonus || 0;
+
+            const updateRoomHistory = async () => {
+              const playerName = await OBR.player.getName();
+              const playerColor = await OBR.player.getColor();
+
+              const historyEntry: RoomRollHistory = {
+                id: Math.random().toString(36).substring(2, 9),
+                playerName,
+                playerColor,
+                groups,
+                total: diceTotal,
+                bonus,
+                timestamp: Date.now(),
+              };
+
+              const historyKey = getPluginId("rollHistory");
+              const metadata = await OBR.room.getMetadata();
+              const currentHistory = (metadata[historyKey] as RoomRollHistory[]) || [];
+
+              const newHistory = [...currentHistory, historyEntry].slice(-10);
+              await OBR.room.setMetadata({ [historyKey]: newHistory });
+            };
+
+            updateRoomHistory();
+          }
+        }
+      }),
+    []
+  );
+
+  return null;
+}

@@ -1,0 +1,17 @@
+{
+  "name": "骰子！",
+  "version": "1.0.0",
+  "manifest_version": 1,
+  "author": "Geraldand",
+  "homepage_url": "https://extensions.owlbear.rodeo/dice",
+  "icon": "/logo.png",
+  "description": "修改了 Owlbear Rodeo 官方骰子擴充功能。額外增加歷史紀錄面板，以及大成功/大失敗專屬音效。",
+  "action": {
+    "title": "骰子！",
+    "icon": "/icon.svg",
+    "popover": "/",
+    "height": 700,
+    "width": 375
+  },
+  "background_url": "/background.html"
+}
