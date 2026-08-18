@@ -1,6 +1,5 @@
 import create from "zustand";
 import { immer } from "zustand/middleware/immer";
-import { WritableDraft } from "immer/dist/types/types-external";
 
 import { DiceRoll } from "../types/DiceRoll";
 import { isDie } from "../types/Die";
@@ -86,13 +85,15 @@ export const useDiceRollStore = create<DiceRollState>()(
 
 /** Recursively update the ids of a draft to reroll dice */
 function rerollDraft(
-  diceRoll: WritableDraft<DiceRoll>,
+  diceRoll: any,
   ids: string[] | undefined,
   manualThrows: Record<string, DiceThrow> | undefined,
-  rollValues: WritableDraft<Record<string, number | null>>,
-  rollTransforms: WritableDraft<Record<string, DiceTransform | null>>,
-  rollThrows: WritableDraft<Record<string, DiceThrow>>
+  rollValues: any,
+  rollTransforms: any,
+  rollThrows: any
 ) {
+  if (!diceRoll || !diceRoll.dice) return;
+  
   for (let dieOrDice of diceRoll.dice) {
     if (isDie(dieOrDice)) {
       if (!ids || ids.includes(dieOrDice.id)) {
