@@ -50,19 +50,22 @@ export function App() {
         <DialogContent sx={{ p: 1.5, py: 0.5 }}>
           <Stack gap={1} sx={{ color: "text.primary", mt: 0.5 }}>
             <Typography variant="body2">
-              滑鼠左鍵增加骰子，右鍵減少骰子。
+              左鍵增加骰子，右鍵減少骰子。
             </Typography>
             <Typography variant="body2">
               移至骰子上可顯示類型提示。
             </Typography>
             <Typography variant="body2">
-              擲骰紀錄可檢視所有玩家擲骰結果。
+              長按骰子可修改圖樣。
+            </Typography>
+            <Typography variant="body2">
+              擲骰紀錄可檢視所有擲骰結果。
             </Typography>
             <Typography variant="body2">
               +/-按鈕可設定加值與優劣勢。
             </Typography>
             <Typography variant="body2">
-              右下角彈窗可點擊關閉。擲出20或1觸發大成功與大失敗音效。
+              右下角彈窗可點擊關閉。
             </Typography>
           </Stack>
         </DialogContent>

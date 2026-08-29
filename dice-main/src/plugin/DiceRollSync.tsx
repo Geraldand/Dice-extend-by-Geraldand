@@ -1,3 +1,4 @@
+import { useDiceControlsStore } from "../controls/store";
 import OBR from "@owlbear-rodeo/sdk";
 import { useEffect, useRef } from "react";
 import { useDiceRollStore } from "../dice/store";
@@ -142,6 +143,64 @@ export function DiceRollSync() {
       }),
     []
   );
+
+  // Listen for external roll commands from character sheets
+  useEffect(() => {
+    let isHandling = false;
+
+    return OBR.player.onChange((player) => {
+      const command = player.metadata[getPluginId("external-command")] as any;
+
+      if (command && command.roll && !isHandling) {
+        isHandling = true;
+
+        // Clear the command metadata immediately to prevent duplicate triggers
+        OBR.player.setMetadata({ [getPluginId("external-command")]: undefined }).then(() => {
+
+          // Clear previous 3D physical dice models from the tray
+          useDiceRollStore.setState({
+            roll: undefined,
+            rollValues: {},
+            rollThrows: {},
+            rollTransforms: {},
+          });
+
+          // Get current dice controls store state
+          const state = useDiceControlsStore.getState();
+
+          // Reset dice counts to zero
+          const newCounts = { ...state.defaultDiceCounts };
+
+          // Calculate counts for incoming dice
+          if (Array.isArray(command.roll.dice)) {
+            command.roll.dice.forEach((incomingDie: any) => {
+              const targetType = incomingDie.type.toUpperCase();
+
+              const matchedDieId = Object.keys(state.diceById).find(
+                (id) => state.diceById[id].type.toUpperCase() === targetType
+              );
+
+              if (matchedDieId) {
+                newCounts[matchedDieId] = (newCounts[matchedDieId] || 0) + 1;
+              }
+            });
+          }
+
+          // Set new dice counts and bonus into controls store
+          useDiceControlsStore.setState({
+            diceCounts: newCounts,
+            diceBonus: command.roll.bonus || 0,
+            diceAdvantage: null,
+          });
+
+          // Open the dice extension action UI
+          OBR.action.open().catch(() => { });
+
+          isHandling = false;
+        });
+      }
+    });
+  }, []);
 
   return null;
 }

@@ -28,6 +28,60 @@ export function DiceResults({
     return getCombinedDiceValue(diceRoll, rollValues);
   }, [diceRoll, rollValues]);
 
+  // 獨立計算大成功與大失敗的顏色
+  const criticalColor = useMemo(() => {
+    let has20 = false;
+    let has1 = false;
+
+    // 1. 檢查外層的優劣勢群組
+    if (diceRoll.combination === "HIGHEST" || diceRoll.combination === "LOWEST") {
+      const topD20s = diceRoll.dice.filter((d): d is Die => isDie(d) && d.type === "D20");
+      if (topD20s.length >= 2) {
+        const vals = topD20s.map((d) => rollValues[d.id] || 0);
+        const finalVal = diceRoll.combination === "HIGHEST" ? Math.max(...vals) : Math.min(...vals);
+        if (finalVal === 20) return "#FFD700"; // 金黃色
+        if (finalVal === 1) return "#FF3333";  // 鮮紅色
+        return "white";
+      }
+    }
+
+    // 2. 檢查獨立骰子與內層群組
+    for (const dieOrDice of diceRoll.dice) {
+      if (isDie(dieOrDice)) {
+        if (dieOrDice.type === "D20") {
+          const val = rollValues[dieOrDice.id];
+          if (val === 20) has20 = true;
+          if (val === 1) has1 = true;
+        }
+      } else if (isDice(dieOrDice)) {
+        const innerD20s = dieOrDice.dice.filter((d): d is Die => isDie(d) && d.type === "D20");
+        if (innerD20s.length > 0) {
+          const vals = innerD20s.map((d) => rollValues[d.id] || 0);
+          let finalVal = vals[0];
+          if (dieOrDice.combination === "HIGHEST") {
+            finalVal = Math.max(...vals);
+          } else if (dieOrDice.combination === "LOWEST") {
+            finalVal = Math.min(...vals);
+          } else {
+            // 普通加總則全部檢查
+            vals.forEach((v) => {
+              if (v === 20) has20 = true;
+              if (v === 1) has1 = true;
+            });
+            continue;
+          }
+
+          if (finalVal === 20) has20 = true;
+          if (finalVal === 1) has1 = true;
+        }
+      }
+    }
+
+    if (has20) return "#FFD700"; // 金黃色
+    if (has1) return "#FF3333";  // 鮮紅色
+    return "white";
+  }, [diceRoll, rollValues]);
+
   return (
     <Stack alignItems="center" maxHeight="calc(100vh - 100px)">
       <Tooltip
@@ -39,7 +93,15 @@ export function DiceResults({
           onClick={() => onExpand(!expanded)}
           color="inherit"
         >
-          <Typography variant="h4" color="white">
+          <Typography 
+            variant="h4" 
+            sx={{ 
+              color: criticalColor, 
+              fontWeight: criticalColor !== "white" ? "bold" : "normal",
+              textShadow: criticalColor !== "white" ? "0px 0px 10px rgba(0,0,0,0.8)" : "none", // 加上陰影讓亮色在深色背景更明顯
+              transition: "color 0.3s ease" 
+            }}
+          >
             {finalValue}
           </Typography>
         </Button>

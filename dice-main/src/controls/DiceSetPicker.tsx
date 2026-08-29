@@ -16,12 +16,15 @@ const PreviewImage = styled("img")({
 export function DiceSetPicker() {
   const diceSet = useDiceControlsStore((state) => state.diceSet);
   const changeDiceSet = useDiceControlsStore((state) => state.changeDiceSet);
+  const resetCustomStyles = useDiceControlsStore((state) => state.resetCustomStyles);
 
   const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
   const open = Boolean(anchorEl);
+  
   function handleClick(event: React.MouseEvent<HTMLButtonElement>) {
     setAnchorEl(event.currentTarget);
   }
+  
   function handleClose() {
     setAnchorEl(null);
   }
@@ -62,25 +65,33 @@ export function DiceSetPicker() {
         marginThreshold={0}
       >
         <Stack gap={1} alignItems="center" p="2px">
-          {diceSets.map((set) => (
-            <IconButton
-              key={set.id}
-              aria-label={set.name}
-              onClick={() => {
-                changeDiceSet(set);
-                handleClose();
-              }}
-              sx={{
-                padding: "2px",
-                backgroundColor:
-                  diceSet.id === set.id
+          {diceSets.map((set) => {
+            const isActive = diceSet.id === set.id;
+            
+            return (
+              <IconButton
+                key={set.id}
+                aria-label={set.name}
+                onClick={() => {
+                  if (isActive) {
+                    resetCustomStyles();
+                  } else {
+                    changeDiceSet(set);
+                    resetCustomStyles();
+                  }
+                  handleClose();
+                }}
+                sx={{
+                  padding: "2px",
+                  backgroundColor: isActive
                     ? "rgba(255, 255, 255, 0.16) !important"
                     : undefined,
-              }}
-            >
-              <PreviewImage src={set.previewImage} />
-            </IconButton>
-          ))}
+                }}
+              >
+                <PreviewImage src={set.previewImage} />
+              </IconButton>
+            );
+          })}
         </Stack>
       </Menu>
     </>

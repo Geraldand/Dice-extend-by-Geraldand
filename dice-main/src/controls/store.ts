@@ -5,6 +5,8 @@ import { Dice } from "../types/Dice";
 import { DiceSet } from "../types/DiceSet";
 import { Die } from "../types/Die";
 import { generateDiceId } from "../helpers/generateDiceId";
+import { DiceStyle } from "../types/DiceStyle";
+import { DiceType } from "../types/DiceType";
 
 export type Advantage = "ADVANTAGE" | "DISADVANTAGE" | null;
 export type DiceCounts = Record<string, number>;
@@ -20,6 +22,7 @@ interface DiceControlsState {
   diceRollPressTime: number | null;
   fairnessTesterOpen: boolean;
   onboardingCompleted: boolean;
+  customStyles: Record<string, DiceStyle>;
   changeDiceSet: (diceSet: DiceSet) => void;
   resetDiceCounts: () => void;
   changeDieCount: (id: string, count: number) => void;
@@ -31,11 +34,16 @@ interface DiceControlsState {
   setDiceRollPressTime: (time: number | null) => void;
   toggleFairnessTester: () => void;
   setOnboardingCompleted: (completed: boolean) => void;
+  setCustomStyle: (id: string, style: DiceStyle) => void;
+  resetCustomStyles: () => void; // 新增：重置所有自訂風格
 }
 
-const initialSet = diceSets[0];
+const initialSet = diceSets[0]; 
 const initialDiceCounts = getDiceCountsFromSet(initialSet);
 const initialDiceById = getDiceByIdFromSet(initialSet);
+
+const savedStyles = localStorage.getItem("obr-custom-dice-styles");
+const initialCustomStyles = savedStyles ? JSON.parse(savedStyles) : {};
 
 export const useDiceControlsStore = create<DiceControlsState>()(
   immer((set) => ({
@@ -48,8 +56,8 @@ export const useDiceControlsStore = create<DiceControlsState>()(
     diceHidden: false,
     diceRollPressTime: null,
     fairnessTesterOpen: false,
-    // Always default to false so dialog shows on every page re-entry
-    onboardingCompleted: false,
+    onboardingCompleted: false, 
+    customStyles: initialCustomStyles,
     changeDiceSet: (diceSet) =>
       set((state) => {
         state.diceSet = diceSet;
@@ -103,12 +111,26 @@ export const useDiceControlsStore = create<DiceControlsState>()(
         state.fairnessTesterOpen = !state.fairnessTesterOpen;
       });
     },
-    // Keep in runtime state only
     setOnboardingCompleted(completed) {
       set((state) => {
         state.onboardingCompleted = completed;
       });
     },
+    setCustomStyle(id, style) {
+      set((state) => {
+        state.customStyles[id] = style;
+      });
+      const currentStyles = JSON.parse(localStorage.getItem("obr-custom-dice-styles") || "{}");
+      currentStyles[id] = style;
+      localStorage.setItem("obr-custom-dice-styles", JSON.stringify(currentStyles));
+    },
+    // 新增的重置函式：清空狀態與 localStorage
+    resetCustomStyles() {
+      set((state) => {
+        state.customStyles = {};
+      });
+      localStorage.removeItem("obr-custom-dice-styles");
+    }
   }))
 );
 
@@ -126,12 +148,17 @@ export function getDiceToRoll(
   diceById: Record<string, Die>
 ): (Die | Dice)[] {
   const dice: (Die | Dice)[] = [];
+  const customStyles = useDiceControlsStore.getState().customStyles; 
+
   for (const [id, count] of Object.entries(counts)) {
-    const die = diceById[id];
-    if (!die) {
+    const originalDie = diceById[id];
+    if (!originalDie) {
       continue;
     }
-    const { style, type } = die;
+    
+    const style = customStyles[id] || originalDie.style;
+    const type = originalDie.type;
+
     for (let i = 0; i < count; i++) {
       if (advantage === null) {
         if (type === "D100") {

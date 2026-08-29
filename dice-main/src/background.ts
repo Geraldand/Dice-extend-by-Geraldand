@@ -7,7 +7,7 @@ function playGlobalTone(type: "SUCCESS" | "FAILURE") {
   try {
     const audioSrc = type === "SUCCESS" ? "/success.mp3" : "/failure.mp3";
     const audio = new Audio(audioSrc);
-    audio.volume = 0.20;
+    audio.volume = 0.10;
     audio.play().catch((e) => {
       console.warn("Audio play blocked by browser:", e);
     });

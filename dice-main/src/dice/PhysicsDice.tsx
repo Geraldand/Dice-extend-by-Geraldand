@@ -171,7 +171,7 @@ export function PhysicsDice({
           sound.setRefDistance(3);
           sound.play();
           // Modulate sound volume based off of the speed of the colliding dice
-          sound.setVolume(Math.min(speed / 5, 1));
+          sound.setVolume(Math.min(speed / 5, 0.7));
           sound.onEnded = () => {
             group.remove(sound);
           };
