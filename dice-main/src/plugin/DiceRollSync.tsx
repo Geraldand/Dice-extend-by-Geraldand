@@ -118,7 +118,6 @@ export function DiceRollSync() {
             const updateRoomHistory = async () => {
               const playerName = await OBR.player.getName();
               const playerColor = await OBR.player.getColor();
-
               const historyEntry: RoomRollHistory = {
                 id: Math.random().toString(36).substring(2, 9),
                 playerName,
@@ -132,11 +131,12 @@ export function DiceRollSync() {
               const historyKey = getPluginId("rollHistory");
               const metadata = await OBR.room.getMetadata();
               const currentHistory = (metadata[historyKey] as RoomRollHistory[]) || [];
-
-              const newHistory = [...currentHistory, historyEntry].slice(-10);
+              
+              // Reduce the history limit to prevent 16kB overflow
+              const newHistory = [...currentHistory, historyEntry].slice(-3);
+              
               await OBR.room.setMetadata({ [historyKey]: newHistory });
             };
-
             updateRoomHistory();
           }
         }

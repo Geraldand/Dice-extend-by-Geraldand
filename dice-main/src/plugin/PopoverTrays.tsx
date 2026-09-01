@@ -1,10 +1,9 @@
 import OBR, { Player } from "@owlbear-rodeo/sdk";
 import { useEffect, useState } from "react";
-
 import Box from "@mui/material/Box";
-
 import { PopoverTray } from "./PopoverTray";
 import { getPluginId } from "./getPluginId";
+import { RoomRollHistory } from "../controls/history";
 
 export function PopoverTrays() {
   const [players, setPlayers] = useState<Player[]>([]);
@@ -22,6 +21,76 @@ export function PopoverTrays() {
       visible.filter((id) => playerIds.includes(id))
     );
   }, [players]);
+
+  // Global audio listener moved from background.ts
+  useEffect(() => {
+    let lastProcessedHistoryId: string | null = null;
+
+    OBR.room.getMetadata().then((metadata) => {
+      const history = metadata[getPluginId("rollHistory")] as RoomRollHistory[];
+      if (history && history.length > 0) {
+        lastProcessedHistoryId = history[history.length - 1].id;
+      }
+    });
+
+    const playGlobalTone = (type: "SUCCESS" | "FAILURE") => {
+      try {
+        const audioSrc = type === "SUCCESS" ? "/success.mp3" : "/failure.mp3";
+        const audio = new Audio(audioSrc);
+        audio.volume = 0.10;
+        audio.play().catch((e) => {
+          console.warn("Audio play blocked by browser", e);
+        });
+      } catch (e) {
+        console.warn("Audio error", e);
+      }
+    };
+
+    return OBR.room.onMetadataChange((metadata) => {
+      const history = metadata[getPluginId("rollHistory")] as RoomRollHistory[];
+      if (!history || history.length === 0) return;
+
+      const latestRoll = history[history.length - 1];
+      if (latestRoll.id !== lastProcessedHistoryId) {
+        lastProcessedHistoryId = latestRoll.id;
+        let has20 = false;
+        let has1 = false;
+
+        const processDiceGroup = (combination: string, diceList: any[]) => {
+          if (combination === "HIGHEST" || combination === "LOWEST") {
+            const d20s = diceList.filter((d) => d.type === "D20");
+            if (d20s.length > 0) {
+              const vals = d20s.map((d) => d.value || 0);
+              const finalVal = combination === "HIGHEST" ? Math.max(...vals) : Math.min(...vals);
+              if (finalVal === 20) has20 = true;
+              if (finalVal === 1) has1 = true;
+            }
+          } else {
+            diceList.forEach((d) => {
+              if (d.type === "D20") {
+                if (d.value === 20) has20 = true;
+                if (d.value === 1) has1 = true;
+              }
+            });
+          }
+        };
+
+        if (latestRoll.groups && latestRoll.groups.length > 0) {
+          latestRoll.groups.forEach((group) => {
+            processDiceGroup(group.combination || "SUM", group.dice);
+          });
+        } else if ((latestRoll as any).dice) {
+          processDiceGroup(latestRoll.combination || "SUM", (latestRoll as any).dice);
+        }
+
+        if (has20) {
+          playGlobalTone("SUCCESS");
+        } else if (has1) {
+          playGlobalTone("FAILURE");
+        }
+      }
+    });
+  }, []);
 
   function handleTrayToggle(connectionId: string, shown: boolean) {
     if (shown) {
