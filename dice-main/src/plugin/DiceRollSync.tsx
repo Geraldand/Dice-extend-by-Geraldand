@@ -62,6 +62,7 @@ function extractDiceGroups(
 export function DiceRollSync() {
   const prevIds = useRef<string[]>([]);
   const isRollFinished = useRef(false);
+  const pendingInitiativeContext = useRef<{ tokenId: string } | null>(null);
 
   useEffect(
     () =>
@@ -115,6 +116,15 @@ export function DiceRollSync() {
             const diceTotal = getCombinedDiceValue(currentRoll, state.rollValues as Record<string, number>) ?? 0;
             const bonus = currentRoll.bonus || 0;
 
+            // Broadcast initiative result
+            if (pendingInitiativeContext.current) {
+              OBR.broadcast.sendMessage("rodeo.owlbear.dice/initiative-result", {
+                tokenId: pendingInitiativeContext.current.tokenId,
+                total: diceTotal
+              }, { destination: "ALL" });
+              pendingInitiativeContext.current = null;
+            }
+
             const updateRoomHistory = async () => {
               const playerName = await OBR.player.getName();
               const playerColor = await OBR.player.getColor();
@@ -131,13 +141,14 @@ export function DiceRollSync() {
               const historyKey = getPluginId("rollHistory");
               const metadata = await OBR.room.getMetadata();
               const currentHistory = (metadata[historyKey] as RoomRollHistory[]) || [];
-              
+
               // Reduce the history limit to prevent 16kB overflow
               const newHistory = [...currentHistory, historyEntry].slice(-3);
-              
+
               await OBR.room.setMetadata({ [historyKey]: newHistory });
             };
             updateRoomHistory();
+            
           }
         }
       }),
@@ -147,11 +158,16 @@ export function DiceRollSync() {
   // Listen for external roll commands from character sheets
   useEffect(() => {
     let isHandling = false;
-
+    
     return OBR.player.onChange((player) => {
       const command = player.metadata[getPluginId("external-command")] as any;
 
       if (command && command.roll && !isHandling) {
+        if (command.tokenId && command.roll.label && command.roll.label.includes("先攻")) {
+          pendingInitiativeContext.current = { tokenId: command.tokenId };
+        } else {
+          pendingInitiativeContext.current = null;
+        }
         isHandling = true;
 
         // Clear the command metadata immediately to prevent duplicate triggers
