@@ -155,7 +155,7 @@ function HistoryLogItem({ log }: { log: RoomRollHistory }) {
   );
 }
 
-// 3. 最外層主元件：負責選單按鈕與資料擷取
+// 3. Top-level component: handles menu button and history data synchronization
 export function DiceHistory() {
   const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
   const open = Boolean(anchorEl);
@@ -164,21 +164,47 @@ export function DiceHistory() {
 
   useEffect(() => {
     const historyKey = getPluginId("rollHistory");
-    let unsubscribe: (() => void) | undefined;
+    let unsubscribeRoom: (() => void) | undefined;
+    let unsubscribeBroadcast: (() => void) | undefined;
+
+    const mergeHistory = (
+      prev: RoomRollHistory[],
+      incoming: RoomRollHistory[]
+    ): RoomRollHistory[] => {
+      const map = new Map<string, RoomRollHistory>();
+      for (const item of prev) {
+        if (item && item.id) map.set(item.id, item);
+      }
+      for (const item of incoming) {
+        if (item && item.id) map.set(item.id, item);
+      }
+      return Array.from(map.values())
+        .sort((a, b) => a.timestamp - b.timestamp)
+        .slice(-3);
+    };
 
     const initHistory = async () => {
       const metadata = await OBR.room.getMetadata();
-      if (metadata[historyKey]) {
+      if (Array.isArray(metadata[historyKey])) {
         setHistoryLog(metadata[historyKey] as RoomRollHistory[]);
       }
 
-      unsubscribe = OBR.room.onMetadataChange((metadata) => {
-        if (metadata[historyKey]) {
-          setHistoryLog(metadata[historyKey] as RoomRollHistory[]);
-        } else {
-          setHistoryLog([]);
+      unsubscribeRoom = OBR.room.onMetadataChange((newMeta) => {
+        if (Array.isArray(newMeta[historyKey])) {
+          const roomList = newMeta[historyKey] as RoomRollHistory[];
+          setHistoryLog((prev) => mergeHistory(prev, roomList));
         }
       });
+
+      unsubscribeBroadcast = OBR.broadcast.onMessage(
+        getPluginId("roll-history-add"),
+        (event) => {
+          const entry = event.data as RoomRollHistory;
+          if (entry && entry.id) {
+            setHistoryLog((prev) => mergeHistory(prev, [entry]));
+          }
+        }
+      );
     };
 
     if (OBR.isReady) {
@@ -188,9 +214,8 @@ export function DiceHistory() {
     }
 
     return () => {
-      if (unsubscribe) {
-        unsubscribe();
-      }
+      if (unsubscribeRoom) unsubscribeRoom();
+      if (unsubscribeBroadcast) unsubscribeBroadcast();
     };
   }, []);
 
