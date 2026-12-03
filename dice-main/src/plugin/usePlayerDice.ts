@@ -85,7 +85,7 @@ export function usePlayerDice(player?: Player) {
   }, [rollValues]);
 
   // Determine Critical Success or Failure based on retained D20 values
-  const criticalStatus = useMemo(() => {
+  const criticalStatus = useMemo<"SUCCESS" | "FAILURE" | null>(() => {
     if (!diceRoll || !finishedRollValues || !finishedRolling) return null;
 
     let has20 = false;

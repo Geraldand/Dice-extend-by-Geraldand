@@ -10,7 +10,7 @@ import { DicePreview } from "../previews/DicePreview";
 import { useDiceControlsStore } from "./store";
 import { useDiceRollStore } from "../dice/store";
 import { DiceStyle } from "../types/DiceStyle";
-
+import { usePreferencesStore } from "./preferencesStore";
 const ALL_STYLES: DiceStyle[] = [
   "GALAXY",
   "GEMSTONE",
@@ -23,6 +23,8 @@ const ALL_STYLES: DiceStyle[] = [
 ];
 
 export function DicePicker() {
+  const globalTint = usePreferencesStore((state) => state.globalTint);
+const customTints = usePreferencesStore((state) => state.customTints);
   const counts = useDiceControlsStore((state) => state.diceCounts);
   const diceById = useDiceControlsStore((state) => state.diceById);
   const customStyles = useDiceControlsStore((state) => state.customStyles);
@@ -89,7 +91,7 @@ export function DicePicker() {
         if (!die) return null;
 
         const activeStyle = customStyles[id] || die.style;
-
+        const activeTint = customTints[die.type] || globalTint || "";
         return (
           <Tooltip 
             title={die.type} 
@@ -123,7 +125,10 @@ export function DicePicker() {
                   handleDiceCountDecrease(id);
                   clearRollIfNeeded();
                 }}
-                sx={{ p: 0 }}
+                sx={{
+  p: "2px",
+  border: activeTint ? `1.5px solid ${activeTint}` : "1.5px solid transparent",
+}}
               >
                 <DicePreview diceStyle={activeStyle} diceType={die.type} size="medium" />
               </IconButton>

@@ -1,5 +1,5 @@
-// Path: src/plugin/DiceRollSync.tsx
-import { useDiceControlsStore } from "../controls/store";
+// File: src/plugin/DiceRollSync.tsx
+import { Advantage, useDiceControlsStore } from "../controls/store";
 import OBR from "@owlbear-rodeo/sdk";
 import { useEffect, useRef } from "react";
 import { useDiceRollStore } from "../dice/store";
@@ -8,14 +8,20 @@ import { getPluginId } from "./getPluginId";
 import { RoomRollHistory, DiceGroupHistory } from "../controls/history";
 import { getCombinedDiceValue } from "../helpers/getCombinedDiceValue";
 import { isDie } from "../types/Die";
-import { Dice, isDice } from "../types/Dice";
+import { isDice } from "../types/Dice";
+import { DiceRoll } from "../types/DiceRoll";
+import {
+  evaluateCriticalFromGroups,
+  saveRollToDb,
+} from "../controls/historyDb";
+import { usePreferencesStore } from "../controls/preferencesStore";
 
-// Helper function to extract grouped dice structure from a roll
 function extractDiceGroups(
-  roll: Dice,
+  roll: DiceRoll,
   rollValues: Record<string, number | null>
 ): DiceGroupHistory[] {
   const groups: DiceGroupHistory[] = [];
+  const overrides = roll.dieOverrides || {};
 
   for (const dieOrDice of roll.dice) {
     if (isDie(dieOrDice)) {
@@ -27,6 +33,7 @@ function extractDiceGroups(
             type: dieOrDice.type,
             style: dieOrDice.style,
             value: rollValues[dieOrDice.id] || 0,
+            tintColor: overrides[dieOrDice.id]?.tintColor,
           },
         ],
       });
@@ -36,6 +43,7 @@ function extractDiceGroups(
         type: d.type,
         style: d.style,
         value: rollValues[d.id] || 0,
+        tintColor: overrides[d.id]?.tintColor,
       }));
       groups.push({
         combination: dieOrDice.combination || roll.combination || "SUM",
@@ -50,6 +58,7 @@ function extractDiceGroups(
       type: d.type,
       style: d.style,
       value: rollValues[d.id] || 0,
+      tintColor: overrides[d.id]?.tintColor,
     }));
     groups.push({
       combination: roll.combination || "SUM",
@@ -65,58 +74,13 @@ export function DiceRollSync() {
   const prevThrowsJson = useRef<string>("");
   const currentRollId = useRef<string>("");
   const isRollFinished = useRef(false);
-  const pendingInitiativeContext = useRef<{ tokenId: string } | null>(null);
-  const gmHistoryCache = useRef<RoomRollHistory[]>([]);
+  const pendingExternalContext = useRef<{
+    tokenId?: string;
+    label?: string;
+    characterName?: string;
+  } | null>(null);
 
-  // If the current user is GM, listen for history broadcasts and save to room metadata
-  useEffect(() => {
-    let unsubscribeBroadcast: (() => void) | undefined;
-    let unsubscribeRoom: (() => void) | undefined;
-
-    const initGmSync = async () => {
-      const role = await OBR.player.getRole();
-      const historyKey = getPluginId("rollHistory");
-      const metadata = await OBR.room.getMetadata();
-      if (Array.isArray(metadata[historyKey])) {
-        gmHistoryCache.current = metadata[historyKey] as RoomRollHistory[];
-      }
-
-      unsubscribeRoom = OBR.room.onMetadataChange((newMeta) => {
-        if (Array.isArray(newMeta[historyKey])) {
-          gmHistoryCache.current = newMeta[historyKey] as RoomRollHistory[];
-        }
-      });
-
-      if (role === "GM") {
-        unsubscribeBroadcast = OBR.broadcast.onMessage(
-          getPluginId("roll-history-add"),
-          async (event) => {
-            const entry = event.data as RoomRollHistory;
-            if (!entry || !entry.id) return;
-
-            const exists = gmHistoryCache.current.some((item) => item.id === entry.id);
-            if (!exists) {
-              const updated = [...gmHistoryCache.current, entry].slice(-3);
-              gmHistoryCache.current = updated;
-              await OBR.room.setMetadata({ [historyKey]: updated });
-            }
-          }
-        );
-      }
-    };
-
-    if (OBR.isReady) {
-      initGmSync();
-    } else {
-      OBR.onReady(initGmSync);
-    }
-
-    return () => {
-      if (unsubscribeBroadcast) unsubscribeBroadcast();
-      if (unsubscribeRoom) unsubscribeRoom();
-    };
-  }, []);
-
+  // Sync local 3D dice rolls to player metadata, popover broadcast, and IndexedDB history
   useEffect(
     () =>
       useDiceRollStore.subscribe((state) => {
@@ -124,6 +88,7 @@ export function DiceRollSync() {
 
         const currentIsFinished =
           state.roll !== null &&
+          state.roll !== undefined &&
           Object.keys(state.rollValues).length > 0 &&
           Object.values(state.rollValues).every((value) => value !== null);
 
@@ -157,23 +122,21 @@ export function DiceRollSync() {
         }
 
         if (changed) {
-          const throws = state.roll?.hidden ? undefined : state.rollThrows;
-          const values = state.roll?.hidden ? undefined : state.rollValues;
-          const transforms = state.roll?.hidden
-            ? undefined
-            : state.rollTransforms;
-          const rollId = state.roll && !state.roll.hidden ? currentRollId.current : undefined;
+          const isHidden = Boolean(state.roll?.hidden);
+          const throws = isHidden ? undefined : state.rollThrows;
+          const values = isHidden ? undefined : state.rollValues;
+          const transforms = isHidden ? undefined : state.rollTransforms;
+          const rollId = state.roll && !isHidden ? currentRollId.current : undefined;
 
           OBR.player.setMetadata({
-            [getPluginId("roll")]: state.roll,
+            [getPluginId("roll")]: isHidden ? undefined : state.roll,
             [getPluginId("rollThrows")]: throws,
             [getPluginId("rollValues")]: values,
             [getPluginId("rollTransforms")]: transforms,
             [getPluginId("rollId")]: rollId,
           });
 
-          // Broadcast roll state so remote popovers stay active even if tray is cleared later
-          if (state.roll && !state.roll.hidden && rollId) {
+          if (state.roll && !isHidden && rollId) {
             Promise.all([
               OBR.player.getConnectionId(),
               OBR.player.getId(),
@@ -198,85 +161,116 @@ export function DiceRollSync() {
             });
           }
 
-          if (currentIsFinished && !isRollFinished.current && state.roll && !state.roll.hidden) {
+          if (currentIsFinished && !isRollFinished.current && state.roll) {
             isRollFinished.current = true;
             const currentRoll = state.roll;
 
             const groups = extractDiceGroups(currentRoll, state.rollValues);
-            const diceTotal = getCombinedDiceValue(currentRoll, state.rollValues as Record<string, number>) ?? 0;
+            const diceTotal =
+              getCombinedDiceValue(currentRoll, state.rollValues as Record<string, number>) ?? 0;
             const bonus = currentRoll.bonus || 0;
+            const criticalStatus = evaluateCriticalFromGroups(groups);
 
-            // Broadcast initiative result
-            if (pendingInitiativeContext.current) {
-              OBR.broadcast.sendMessage("rodeo.owlbear.dice/initiative-result", {
-                tokenId: pendingInitiativeContext.current.tokenId,
-                total: diceTotal
-              }, { destination: "ALL" });
-              pendingInitiativeContext.current = null;
+            const resolvedLabel =
+              currentRoll.label || pendingExternalContext.current?.label || undefined;
+            const resolvedCharName =
+              currentRoll.characterName ||
+              pendingExternalContext.current?.characterName ||
+              undefined;
+            const resolvedTokenId = pendingExternalContext.current?.tokenId;
+
+            if (resolvedTokenId && resolvedLabel && resolvedLabel.includes("先攻")) {
+              OBR.broadcast.sendMessage(
+                "rodeo.owlbear.dice/initiative-result",
+                {
+                  tokenId: resolvedTokenId,
+                  total: diceTotal,
+                },
+                { destination: "ALL" }
+              );
             }
+            pendingExternalContext.current = null;
 
-            const broadcastRoomHistory = async () => {
-              const playerName = await OBR.player.getName();
-              const playerColor = await OBR.player.getColor();
+            const prefs = usePreferencesStore.getState();
+
+            const recordAndBroadcast = async () => {
+              const [playerId, playerName, playerColor] = await Promise.all([
+                OBR.player.getId(),
+                OBR.player.getName(),
+                OBR.player.getColor(),
+              ]);
 
               const historyEntry: RoomRollHistory = {
-                id: Math.random().toString(36).substring(2, 9),
+                id: `${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 7)}`,
+                playerId,
                 playerName,
                 playerColor,
+                characterName: resolvedCharName,
+                label: resolvedLabel,
                 groups,
                 total: diceTotal,
                 bonus,
+                criticalStatus,
+                hidden: isHidden,
+                critTheme: currentRoll.critTheme || prefs.critTheme,
+                fumbleTheme: currentRoll.fumbleTheme || prefs.fumbleTheme,
                 timestamp: Date.now(),
               };
 
-              // Broadcast history entry to all players and GM
-              OBR.broadcast.sendMessage(
-                getPluginId("roll-history-add"),
-                historyEntry,
-                { destination: "ALL" }
-              );
+              await saveRollToDb(OBR.room.id, historyEntry, true);
+
+              if (!isHidden) {
+                OBR.broadcast.sendMessage(
+                  getPluginId("roll-history-add"),
+                  historyEntry,
+                  { destination: "ALL" }
+                );
+              }
             };
 
-            broadcastRoomHistory();
+            recordAndBroadcast();
           }
         }
       }),
     []
   );
 
-  // Listen for external roll commands from character sheets
+  // Listen for external roll commands from character sheets with advantage and label support
   useEffect(() => {
     let isHandling = false;
 
     return OBR.player.onChange((player) => {
       const command = player.metadata[getPluginId("external-command")] as any;
       if (command && command.roll && !isHandling) {
-        if (command.tokenId && command.roll.label && command.roll.label.includes("先攻")) {
-          pendingInitiativeContext.current = { tokenId: command.tokenId };
-        } else {
-          pendingInitiativeContext.current = null;
-        }
+        const incomingLabel = typeof command.roll.label === "string" ? command.roll.label : "";
+        const incomingChar =
+          typeof command.characterName === "string" ? command.characterName : "";
+        const incomingAdv: Advantage =
+          command.roll.advantage === "ADVANTAGE" || command.roll.advantage === "DISADVANTAGE"
+            ? command.roll.advantage
+            : null;
+
+        pendingExternalContext.current = {
+          tokenId: command.tokenId,
+          label: incomingLabel,
+          characterName: incomingChar,
+        };
         isHandling = true;
 
-        // Clear the command metadata immediately to prevent duplicate triggers
         OBR.player.setMetadata({ [getPluginId("external-command")]: undefined }).then(() => {
-          // Clear previous 3D physical dice models from the tray
           useDiceRollStore.setState({
-            roll: undefined,
+            roll: null,
             rollValues: {},
             rollThrows: {},
             rollTransforms: {},
           });
 
-          // Get current dice controls store state
           const state = useDiceControlsStore.getState();
-          // Reset dice counts to zero
           const newCounts = { ...state.defaultDiceCounts };
 
-          // Calculate counts for incoming dice
           if (Array.isArray(command.roll.dice)) {
             command.roll.dice.forEach((incomingDie: any) => {
-              const targetType = incomingDie.type.toUpperCase();
+              const targetType = String(incomingDie.type || "").toUpperCase();
               const matchedDieId = Object.keys(state.diceById).find(
                 (id) => state.diceById[id].type.toUpperCase() === targetType
               );
@@ -286,16 +280,15 @@ export function DiceRollSync() {
             });
           }
 
-          // Set new dice counts and bonus into controls store
           useDiceControlsStore.setState({
             diceCounts: newCounts,
             diceBonus: command.roll.bonus || 0,
-            diceAdvantage: null,
+            diceAdvantage: incomingAdv,
+            diceLabel: incomingLabel,
+            diceCharacterName: incomingChar,
           });
 
-          // Open the dice extension action UI
           OBR.action.open().catch(() => {});
-
           isHandling = false;
         });
       }

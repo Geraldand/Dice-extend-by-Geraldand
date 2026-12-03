@@ -1,9 +1,33 @@
+// File: src/types/DiceRoll.ts
 import { Dice } from "./Dice";
 
-/**
- * The roll of a set of dice.
- * See `Dice` type for examples of usage
- */
+export type CriticalEffectTheme =
+  | "radiant"
+  | "astral"
+  | "inferno"
+  | "arcane"
+  | "blossom"
+  | "thunder";
+
+export type FumbleEffectTheme =
+  | "shatter"
+  | "abyss"
+  | "frost"
+  | "bloodmoon"
+  | "scorch"
+  | "void";
+
+export interface DieVisualOverride {
+  tintColor?: string;
+  roughness?: number;
+  metalness?: number;
+}
+
 export interface DiceRoll extends Dice {
   hidden?: boolean;
+  label?: string;
+  characterName?: string;
+  critTheme?: CriticalEffectTheme;
+  fumbleTheme?: FumbleEffectTheme;
+  dieOverrides?: Record<string, DieVisualOverride>;
 }

@@ -1,3 +1,4 @@
+// File: src/controls/store.ts
 import create from "zustand";
 import { immer } from "zustand/middleware/immer";
 import { diceSets } from "../sets/diceSets";
@@ -6,7 +7,6 @@ import { DiceSet } from "../types/DiceSet";
 import { Die } from "../types/Die";
 import { generateDiceId } from "../helpers/generateDiceId";
 import { DiceStyle } from "../types/DiceStyle";
-import { DiceType } from "../types/DiceType";
 
 export type Advantage = "ADVANTAGE" | "DISADVANTAGE" | null;
 export type DiceCounts = Record<string, number>;
@@ -19,6 +19,8 @@ interface DiceControlsState {
   diceBonus: number;
   diceAdvantage: Advantage;
   diceHidden: boolean;
+  diceLabel: string;
+  diceCharacterName: string;
   diceRollPressTime: number | null;
   fairnessTesterOpen: boolean;
   onboardingCompleted: boolean;
@@ -30,20 +32,23 @@ interface DiceControlsState {
   decrementDieCount: (id: string) => void;
   setDiceAdvantage: (advantage: Advantage) => void;
   setDiceBonus: (bonus: number) => void;
+  setRollMeta: (label: string, characterName?: string) => void;
   toggleDiceHidden: () => void;
   setDiceRollPressTime: (time: number | null) => void;
   toggleFairnessTester: () => void;
   setOnboardingCompleted: (completed: boolean) => void;
   setCustomStyle: (id: string, style: DiceStyle) => void;
-  resetCustomStyles: () => void; // 新增：重置所有自訂風格
+  setCustomStylesBatch: (styles: Record<string, DiceStyle>) => void;
+  resetCustomStyles: () => void;
 }
 
-const initialSet = diceSets[0]; 
+const initialSet = diceSets[0];
 const initialDiceCounts = getDiceCountsFromSet(initialSet);
 const initialDiceById = getDiceByIdFromSet(initialSet);
 
 const savedStyles = localStorage.getItem("obr-custom-dice-styles");
 const initialCustomStyles = savedStyles ? JSON.parse(savedStyles) : {};
+const initialOnboarding = localStorage.getItem("obr-dice-onboarding-done") === "1";
 
 export const useDiceControlsStore = create<DiceControlsState>()(
   immer((set) => ({
@@ -54,9 +59,11 @@ export const useDiceControlsStore = create<DiceControlsState>()(
     diceBonus: 0,
     diceAdvantage: null,
     diceHidden: false,
+    diceLabel: "",
+    diceCharacterName: "",
     diceRollPressTime: null,
     fairnessTesterOpen: false,
-    onboardingCompleted: false, 
+    onboardingCompleted: initialOnboarding,
     customStyles: initialCustomStyles,
     changeDiceSet: (diceSet) =>
       set((state) => {
@@ -96,6 +103,12 @@ export const useDiceControlsStore = create<DiceControlsState>()(
         state.diceBonus = bonus;
       });
     },
+    setRollMeta(label, characterName = "") {
+      set((state) => {
+        state.diceLabel = label;
+        state.diceCharacterName = characterName;
+      });
+    },
     toggleDiceHidden() {
       set((state) => {
         state.diceHidden = !state.diceHidden;
@@ -115,6 +128,7 @@ export const useDiceControlsStore = create<DiceControlsState>()(
       set((state) => {
         state.onboardingCompleted = completed;
       });
+      if (completed) localStorage.setItem("obr-dice-onboarding-done", "1");
     },
     setCustomStyle(id, style) {
       set((state) => {
@@ -124,13 +138,18 @@ export const useDiceControlsStore = create<DiceControlsState>()(
       currentStyles[id] = style;
       localStorage.setItem("obr-custom-dice-styles", JSON.stringify(currentStyles));
     },
-    // 新增的重置函式：清空狀態與 localStorage
+    setCustomStylesBatch(styles) {
+      set((state) => {
+        state.customStyles = { ...styles };
+      });
+      localStorage.setItem("obr-custom-dice-styles", JSON.stringify(styles));
+    },
     resetCustomStyles() {
       set((state) => {
         state.customStyles = {};
       });
       localStorage.removeItem("obr-custom-dice-styles");
-    }
+    },
   }))
 );
 
@@ -148,14 +167,14 @@ export function getDiceToRoll(
   diceById: Record<string, Die>
 ): (Die | Dice)[] {
   const dice: (Die | Dice)[] = [];
-  const customStyles = useDiceControlsStore.getState().customStyles; 
+  const customStyles = useDiceControlsStore.getState().customStyles;
 
   for (const [id, count] of Object.entries(counts)) {
     const originalDie = diceById[id];
     if (!originalDie) {
       continue;
     }
-    
+
     const style = customStyles[id] || originalDie.style;
     const type = originalDie.type;
 

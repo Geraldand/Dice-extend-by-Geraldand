@@ -1,4 +1,4 @@
-// Path: src/plugin/PopoverTray.tsx
+// File: src/plugin/PopoverTray.tsx
 import { Environment } from "@react-three/drei";
 import { Canvas } from "@react-three/fiber";
 import { Player } from "@owlbear-rodeo/sdk";
@@ -16,6 +16,12 @@ import { AudioListenerProvider } from "../audio/AudioListenerProvider";
 import { Tray } from "../tray/Tray";
 import { TraySuspense } from "../tray/TraySuspense";
 import { AnimatedPlayerCamera } from "./AnimatedPlayerCamera";
+import { CriticalEffectOverlay } from "../controls/CriticalEffectOverlay";
+import {
+  getCritFailureMeta,
+  getCritSuccessMeta,
+  usePreferencesStore,
+} from "../controls/preferencesStore";
 
 const POPOVER_DURATION_MS = 40000;
 
@@ -42,8 +48,12 @@ export function PopoverTray({
   } = usePlayerDice(player);
 
   const theme = useTheme();
+  const trayVolume = usePreferencesStore((state) => state.trayVolume);
+  const effectIntensity = usePreferencesStore((state) => state.effectIntensity);
+  const localCritTheme = usePreferencesStore((state) => state.critTheme);
+  const localFumbleTheme = usePreferencesStore((state) => state.fumbleTheme);
+
   const hidden = !diceRoll || Boolean(diceRoll.hidden);
-  // Start as timedOut until a rollId is triggered for this player
   const [timedOut, setTimedOut] = useState(true);
 
   const onToggleRef = useRef(onToggle);
@@ -51,21 +61,18 @@ export function PopoverTray({
     onToggleRef.current = onToggle;
   }, [onToggle]);
 
-  // Open the tray whenever a new rollId arrives for this player
   useEffect(() => {
     if (rollId) {
       setTimedOut(false);
     }
   }, [rollId]);
 
-  // Close all trays when the global close button is clicked
   useEffect(() => {
     if (dismissAllCount > 0) {
       setTimedOut(true);
     }
   }, [dismissAllCount]);
 
-  // Start 40-second auto-hide timer once the roll finishes
   useEffect(() => {
     if (!hidden && finishedRolling && !timedOut) {
       const timeout = setTimeout(() => {
@@ -82,6 +89,20 @@ export function PopoverTray({
 
   const shouldShow = !hidden && !timedOut;
 
+  const activeCritTheme = diceRoll?.critTheme || localCritTheme;
+  const activeFumbleTheme = diceRoll?.fumbleTheme || localFumbleTheme;
+  const critColor =
+    criticalStatus === "SUCCESS"
+      ? getCritSuccessMeta(activeCritTheme).primary
+      : criticalStatus === "FAILURE"
+      ? getCritFailureMeta(activeFumbleTheme).primary
+      : undefined;
+
+  const displayOwner = diceRoll?.characterName
+    ? `${diceRoll.characterName}`
+    : player?.name;
+  const subtitleText = [displayOwner, diceRoll?.label].filter(Boolean).join("・");
+
   return (
     <Box
       component="div"
@@ -90,7 +111,7 @@ export function PopoverTray({
         top: 0,
         left: 0,
         width: "266px",
-        height: "298px",
+        height: "314px",
         padding: "8px",
         opacity: isActive ? 1 : 0,
         pointerEvents: isActive && shouldShow ? "auto" : "none",
@@ -102,20 +123,25 @@ export function PopoverTray({
         <Paper
           elevation={8}
           sx={{
+            position: "relative",
             width: "250px",
-            minHeight: "282px",
+            minHeight: "298px",
             borderRadius: 2,
             overflow: "hidden",
+            border:
+              finishedRolling && critColor
+                ? `1.5px solid ${critColor}`
+                : "1px solid rgba(255,255,255,0.08)",
             backgroundColor:
               theme.palette.mode === "dark"
-                ? "rgba(34, 38, 57, 0.8)"
-                : "rgba(255, 255, 255, 0.4)",
+                ? "rgba(34, 38, 57, 0.85)"
+                : "rgba(255, 255, 255, 0.65)",
           }}
         >
-          <Box component="div" height="250px" width="250px">
+          <Box component="div" height="250px" width="250px" position="relative">
             <TraySuspense>
               <Canvas frameloop="demand">
-                <AudioListenerProvider volume={0.15}>
+                <AudioListenerProvider volume={trayVolume}>
                   <Environment files={environment} />
                   <Tray />
                   <PlayerDiceRoll player={player} />
@@ -128,41 +154,69 @@ export function PopoverTray({
               </Canvas>
             </TraySuspense>
           </Box>
-          <Typography
-            variant="subtitle1"
-            color="text.secondary"
-            textAlign="center"
-            lineHeight="32px"
+
+          {/* Dramatic critical / fumble overlay visible to all remote players */}
+          <CriticalEffectOverlay
+            status={finishedRolling ? criticalStatus : null}
+            triggerKey={finishedRolling && rollId ? rollId : ""}
+            critTheme={activeCritTheme}
+            fumbleTheme={activeFumbleTheme}
+            intensity={effectIntensity}
+            subtitle={subtitleText}
+            compactSize
+          />
+
+          <Box
+            component="div"
             sx={{
               bgcolor: "background.default",
+              px: 1.25,
+              py: 0.65,
+              minHeight: "48px",
+              display: "flex",
+              flexDirection: "column",
+              justifyContent: "center",
+              alignItems: "center",
             }}
-            noWrap
           >
-            {player?.name}
-            {finishedRolling && <span> | {finalValue}</span>}
-            {finishedRolling && criticalStatus === "SUCCESS" && (
-              <span
-                style={{
-                  color: "#FFD700",
-                  fontWeight: "bold",
-                  marginLeft: "8px",
-                }}
+            <Typography
+              variant="subtitle2"
+              color="text.primary"
+              textAlign="center"
+              fontWeight={700}
+              lineHeight={1.25}
+              sx={{ maxWidth: "100%" }}
+              noWrap
+            >
+              <span style={{ color: player?.color }}>{displayOwner}</span>
+              {finishedRolling && (
+                <span style={{ marginLeft: 6, color: critColor || "inherit", fontWeight: 900 }}>
+                  | {finalValue}
+                </span>
+              )}
+              {finishedRolling && criticalStatus === "SUCCESS" && (
+                <span style={{ color: critColor, fontWeight: 900, marginLeft: 6 }}>
+                  大成功
+                </span>
+              )}
+              {finishedRolling && criticalStatus === "FAILURE" && (
+                <span style={{ color: critColor, fontWeight: 900, marginLeft: 6 }}>
+                  大失敗
+                </span>
+              )}
+            </Typography>
+            {diceRoll?.label && (
+              <Typography
+                variant="caption"
+                color="text.secondary"
+                lineHeight={1.15}
+                sx={{ maxWidth: "100%", fontSize: "0.7rem" }}
+                noWrap
               >
-                大成功 !
-              </span>
+                {diceRoll.label}
+              </Typography>
             )}
-            {finishedRolling && criticalStatus === "FAILURE" && (
-              <span
-                style={{
-                  color: "#FF3333",
-                  fontWeight: "bold",
-                  marginLeft: "8px",
-                }}
-              >
-                大失敗 !
-              </span>
-            )}
-          </Typography>
+          </Box>
         </Paper>
       </Slide>
     </Box>

@@ -1,3 +1,4 @@
+// File: src/controls/DiceRollControls.tsx
 import { useEffect, useMemo, useState } from "react";
 
 import Box from "@mui/material/Box";
@@ -23,6 +24,9 @@ import { getDiceToRoll, useDiceControlsStore } from "./store";
 import { DiceType } from "../types/DiceType";
 import { useDiceHistoryStore } from "./history";
 import { Die } from "../types/Die";
+import { getDieFromDice } from "../helpers/getDieFromDice";
+import { buildDieOverrideForType, usePreferencesStore } from "./preferencesStore";
+import { DieVisualOverride } from "../types/DiceRoll";
 
 const jiggle = keyframes`
 0% { transform: translate(0, 0) rotate(0deg); }
@@ -40,7 +44,6 @@ export function DiceRollControls() {
   const counts = useDiceControlsStore((state) => state.diceCounts);
   const bonus = useDiceControlsStore((state) => state.diceBonus);
   const advantage = useDiceControlsStore((state) => state.diceAdvantage);
-  // Is currently the default dice state (all counts 0 and advantage/bonus defaults)
   const isDefault = useMemo(
     () =>
       Object.entries(defaultDiceCounts).every(
@@ -95,7 +98,9 @@ function DicePickedControls() {
   const setBonus = useDiceControlsStore((state) => state.setDiceBonus);
   const advantage = useDiceControlsStore((state) => state.diceAdvantage);
   const setAdvantage = useDiceControlsStore((state) => state.setDiceAdvantage);
-
+  const diceLabel = useDiceControlsStore((state) => state.diceLabel);
+  const diceCharacterName = useDiceControlsStore((state) => state.diceCharacterName);
+  const setRollMeta = useDiceControlsStore((state) => state.setRollMeta);
   const resetDiceCounts = useDiceControlsStore(
     (state) => state.resetDiceCounts
   );
@@ -107,7 +112,28 @@ function DicePickedControls() {
       const dice = getDiceToRoll(counts, advantage, diceById);
       const activeTimeSeconds = (performance.now() - rollPressTime) / 1000;
       const speedMultiplier = Math.max(1, Math.min(10, activeTimeSeconds * 2));
-      startRoll({ dice, bonus, hidden }, speedMultiplier);
+
+      const prefs = usePreferencesStore.getState();
+      const flatDice = getDieFromDice({ dice });
+      const dieOverrides: Record<string, DieVisualOverride> = {};
+      for (const d of flatDice) {
+        const override = buildDieOverrideForType(d.type, prefs);
+        if (override) dieOverrides[d.id] = override;
+      }
+
+      startRoll(
+        {
+          dice,
+          bonus,
+          hidden,
+          label: diceLabel || undefined,
+          characterName: diceCharacterName || undefined,
+          critTheme: prefs.critTheme,
+          fumbleTheme: prefs.fumbleTheme,
+          dieOverrides: Object.keys(dieOverrides).length > 0 ? dieOverrides : undefined,
+        },
+        speedMultiplier
+      );
 
       const rolledDiceById: Record<string, Die> = {};
       for (const id of Object.keys(counts)) {
@@ -115,7 +141,13 @@ function DicePickedControls() {
           rolledDiceById[id] = diceById[id];
         }
       }
-      pushRecentRoll({ advantage, counts, bonus, diceById: rolledDiceById });
+      pushRecentRoll({
+        advantage,
+        counts,
+        bonus,
+        diceById: rolledDiceById,
+        label: diceLabel || undefined,
+      });
 
       handleReset();
     }
@@ -126,6 +158,7 @@ function DicePickedControls() {
     resetDiceCounts();
     setBonus(0);
     setAdvantage(null);
+    setRollMeta("", "");
   }
 
   const rollPressTime = useDiceControlsStore(
@@ -149,7 +182,7 @@ function DicePickedControls() {
         window.removeEventListener("pointerup", handlePointerUp);
       };
     }
-  }, [rollPressTime]);
+  }, [rollPressTime, setRollPressTime]);
 
   const hasDice = useMemo(
     () =>
@@ -180,7 +213,7 @@ function DicePickedControls() {
           ":hover #dice-roll-button": hasDice
             ? {
                 color: theme.palette.primary.contrastText,
-                width: "100px",
+                width: "104px",
                 "& span": {
                   transform: "translateX(0)",
                 },
@@ -195,7 +228,7 @@ function DicePickedControls() {
         }}
         onPointerDown={handlePointerDown}
         onPointerUp={handleRoll}
-        aria-label="roll"
+        aria-label="擲骰"
         disabled={!hasDice}
       >
         <Box
@@ -232,6 +265,7 @@ function DicePickedControls() {
               width: "36px",
               overflow: "hidden",
               borderRadius: "20px",
+              fontWeight: "bold",
             }}
             endIcon={<RollIcon />}
             variant="contained"
@@ -240,7 +274,7 @@ function DicePickedControls() {
             // @ts-ignore
             component="div"
           >
-            Roll
+            擲骰
           </Button>
         </Box>
       </ButtonBase>
@@ -251,9 +285,10 @@ function DicePickedControls() {
           top: 12,
           left: "50%",
           transform: "translateX(-50%)",
+          alignItems: "center",
         }}
       >
-        <Tooltip title="Clear" disableInteractive>
+        <Tooltip title="清除" disableInteractive>
           <IconButton
             onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
               e.stopPropagation();
@@ -263,6 +298,26 @@ function DicePickedControls() {
             <CloseIcon />
           </IconButton>
         </Tooltip>
+        {(diceLabel || diceCharacterName) && (
+          <Typography
+            variant="caption"
+            sx={{
+              mt: 0.5,
+              px: 1.25,
+              py: 0.25,
+              borderRadius: "9999px",
+              bgcolor: "rgba(15, 23, 42, 0.72)",
+              color: "#e2e8f0",
+              fontWeight: "bold",
+              maxWidth: "180px",
+              pointerEvents: "none",
+            }}
+            noWrap
+          >
+            {diceCharacterName ? `${diceCharacterName}・` : ""}
+            {diceLabel}
+          </Typography>
+        )}
       </Stack>
       <Stack
         sx={{
@@ -275,7 +330,8 @@ function DicePickedControls() {
           <Typography
             textAlign="left"
             lineHeight="40px"
-            color="white"
+            color={advantage === "ADVANTAGE" ? "#6ee7b7" : "#fda4af"}
+            fontWeight="bold"
             variant="h6"
           >
             {advantage === "ADVANTAGE" ? "優勢" : "劣勢"}
@@ -373,6 +429,25 @@ function FinishedRollControls() {
         }}
         component="div"
       >
+        {roll && (roll.label || roll.characterName) && (
+          <Typography
+            variant="caption"
+            sx={{
+              px: 1.25,
+              py: 0.2,
+              mb: 0.25,
+              borderRadius: "9999px",
+              bgcolor: "rgba(15, 23, 42, 0.72)",
+              color: "#cbd5e1",
+              fontWeight: "bold",
+              maxWidth: "180px",
+            }}
+            noWrap
+          >
+            {roll.characterName ? `${roll.characterName}・` : ""}
+            {roll.label}
+          </Typography>
+        )}
         {roll && (
           <DiceResults
             diceRoll={roll}

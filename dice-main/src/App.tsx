@@ -50,6 +50,12 @@ export function App() {
         <DialogContent sx={{ p: 1.5, py: 0.5 }}>
           <Stack gap={1} sx={{ color: "text.primary", mt: 0.5 }}>
             <Typography variant="body2">
+              點選調色盤開啟個人工坊，自訂介面配色、爆擊特效、3D 骰子染色與常用公式。
+            </Typography>
+            <Typography variant="body2">
+              擲骰紀錄採本機永久儲存，支援搜尋、手氣統計與一鍵重骰。
+            </Typography>
+            <Typography variant="body2">
               左鍵增加骰子，右鍵減少骰子。
             </Typography>
             <Typography variant="body2">

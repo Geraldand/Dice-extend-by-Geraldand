@@ -1,32 +1,47 @@
+// File: src/controls/history.ts
 import create from "zustand";
 import { immer } from "zustand/middleware/immer";
 import { Advantage, DiceCounts } from "./store";
 import { Die } from "../types/Die";
 import { DiceType } from "../types/DiceType";
 import { DiceStyle } from "../types/DiceStyle";
+import { CriticalEffectTheme, FumbleEffectTheme } from "../types/DiceRoll";
 
 export interface RecentRoll {
   counts: DiceCounts;
   bonus: number;
   advantage: Advantage;
   diceById: Record<string, Die>;
+  label?: string;
 }
 
-// Group interface for multi-pair roll history
 export interface DiceGroupHistory {
   combination: "SUM" | "NONE" | "HIGHEST" | "LOWEST";
-  dice: { id: string; type: DiceType; style: DiceStyle; value: number }[];
+  dice: {
+    id: string;
+    type: DiceType;
+    style: DiceStyle;
+    value: number;
+    tintColor?: string;
+  }[];
 }
 
 export interface RoomRollHistory {
   id: string;
+  playerId?: string;
   playerName: string;
   playerColor: string;
+  characterName?: string;
+  label?: string;
   groups: DiceGroupHistory[];
   dice?: { id: string; type: DiceType; style: DiceStyle; value: number }[];
   total: number;
   bonus: number;
   combination?: "SUM" | "NONE" | "HIGHEST" | "LOWEST";
+  criticalStatus?: "SUCCESS" | "FAILURE" | null;
+  hidden?: boolean;
+  critTheme?: CriticalEffectTheme;
+  fumbleTheme?: FumbleEffectTheme;
   timestamp: number;
 }
 
@@ -39,7 +54,6 @@ interface DiceHistoryState {
 export const useDiceHistoryStore = create<DiceHistoryState>()(
   immer((set) => ({
     recentRolls: [],
-    pinnedRolls: [],
     pushRecentRoll(roll) {
       set((state) => {
         if (state.recentRolls.length > 9) {

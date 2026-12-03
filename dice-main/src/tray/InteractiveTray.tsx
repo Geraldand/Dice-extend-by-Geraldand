@@ -1,3 +1,5 @@
+// File: src/tray/InteractiveTray.tsx
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Canvas } from "@react-three/fiber";
 import {
   ContactShadows,
@@ -17,10 +19,100 @@ import { useDebugStore } from "../debug/store";
 import { TraySuspense } from "./TraySuspense";
 import { PreviewDiceRoll } from "../dice/PreviewDiceRoll";
 import { FairnessTester } from "../tests/FairnessTester";
+import { useDiceRollStore } from "../dice/store";
+import { usePreferencesStore } from "../controls/preferencesStore";
+import {
+  CriticalEffectOverlay,
+  evaluateCriticalFromDiceRoll,
+  playCriticalSound,
+} from "../controls/CriticalEffectOverlay";
+import { CriticalEffectTheme, FumbleEffectTheme } from "../types/DiceRoll";
 
-/** Dice tray that controls the dice roll store */
+interface PreviewEffectState {
+  status: "SUCCESS" | "FAILURE";
+  key: number;
+  critTheme?: CriticalEffectTheme;
+  fumbleTheme?: FumbleEffectTheme;
+}
+
 export function InteractiveTray() {
   const allowOrbit = useDebugStore((state) => state.allowOrbit);
+  const roll = useDiceRollStore((state) => state.roll);
+  const rollValues = useDiceRollStore((state) => state.rollValues);
+  const rollThrows = useDiceRollStore((state) => state.rollThrows);
+
+  const trayVolume = usePreferencesStore((state) => state.trayVolume);
+  const critVolume = usePreferencesStore((state) => state.critVolume);
+  const effectIntensity = usePreferencesStore((state) => state.effectIntensity);
+  const localCritTheme = usePreferencesStore((state) => state.critTheme);
+  const localFumbleTheme = usePreferencesStore((state) => state.fumbleTheme);
+
+  const [previewEffect, setPreviewEffect] = useState<PreviewEffectState | null>(null);
+
+  useEffect(() => {
+    const handlePreview = (event: Event) => {
+      const detail = (event as CustomEvent).detail as {
+        status: "SUCCESS" | "FAILURE";
+        critTheme?: CriticalEffectTheme;
+        fumbleTheme?: FumbleEffectTheme;
+      };
+      if (!detail?.status) return;
+      setPreviewEffect({
+        status: detail.status,
+        key: Date.now(),
+        critTheme: detail.critTheme,
+        fumbleTheme: detail.fumbleTheme,
+      });
+      const prefs = usePreferencesStore.getState();
+      if (prefs.effectIntensity !== "off") {
+        playCriticalSound(detail.status, prefs.critVolume);
+      }
+    };
+    window.addEventListener("obr-dice-preview-effect", handlePreview);
+    return () => window.removeEventListener("obr-dice-preview-effect", handlePreview);
+  }, []);
+
+  const criticalStatus = useMemo(
+    () => evaluateCriticalFromDiceRoll(roll, rollValues),
+    [roll, rollValues]
+  );
+
+  const triggerKey = useMemo(() => {
+    if (!roll || !criticalStatus) return "";
+    return `${Object.keys(rollThrows).join("_")}_${Object.values(rollValues).join("_")}`;
+  }, [roll, criticalStatus, rollThrows, rollValues]);
+
+  // Clear preview state once a real roll produces a critical result
+  useEffect(() => {
+    if (triggerKey) {
+      setPreviewEffect(null);
+    }
+  }, [triggerKey]);
+
+  const lastHiddenSoundKeyRef = useRef<string>("");
+  useEffect(() => {
+    if (
+      roll?.hidden &&
+      criticalStatus &&
+      triggerKey &&
+      triggerKey !== lastHiddenSoundKeyRef.current &&
+      effectIntensity !== "off"
+    ) {
+      lastHiddenSoundKeyRef.current = triggerKey;
+      playCriticalSound(criticalStatus, critVolume);
+    }
+  }, [roll?.hidden, criticalStatus, triggerKey, effectIntensity, critVolume]);
+
+  const subtitleText = previewEffect
+    ? "效果預覽測試"
+    : [roll?.characterName, roll?.label].filter(Boolean).join("・");
+
+  const activeOverlayStatus = previewEffect ? previewEffect.status : criticalStatus;
+  const activeOverlayKey = previewEffect ? `preview_${previewEffect.key}` : triggerKey;
+  const activeCritTheme =
+    previewEffect?.critTheme || roll?.critTheme || localCritTheme;
+  const activeFumbleTheme =
+    previewEffect?.fumbleTheme || roll?.fumbleTheme || localFumbleTheme;
 
   return (
     <Box
@@ -40,7 +132,7 @@ export function InteractiveTray() {
     >
       <TraySuspense>
         <Canvas frameloop="demand">
-          <AudioListenerProvider>
+          <AudioListenerProvider volume={trayVolume}>
             <Environment files={environment} />
             <ContactShadows
               resolution={256}
@@ -65,6 +157,14 @@ export function InteractiveTray() {
         </Canvas>
       </TraySuspense>
       <DiceRollControls />
+      <CriticalEffectOverlay
+        status={activeOverlayStatus}
+        triggerKey={activeOverlayKey}
+        critTheme={activeCritTheme}
+        fumbleTheme={activeFumbleTheme}
+        intensity={previewEffect ? "dramatic" : effectIntensity}
+        subtitle={subtitleText}
+      />
       <FairnessTester />
     </Box>
   );

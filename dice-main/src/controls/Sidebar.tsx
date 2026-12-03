@@ -1,3 +1,4 @@
+// File: src/controls/Sidebar.tsx
 import SimpleBar from "simplebar-react";
 import Stack from "@mui/material/Stack";
 import Divider from "@mui/material/Divider";
@@ -7,6 +8,7 @@ import { DicePicker } from "./DicePicker";
 import { DiceExtras } from "./DiceExtras";
 import { DiceHidden } from "./DiceHidden";
 import { DiceHistory } from "./DiceHistory";
+import { DiceCustomizationStudio } from "./DiceCustomizationStudio";
 
 import { FairnessTesterButton } from "../tests/FairnessTesterButton";
 
@@ -32,6 +34,7 @@ export function Sidebar() {
         <Divider flexItem sx={{ mx: 1 }} />
         <DiceExtras />
         <DiceHistory />
+        <DiceCustomizationStudio />
         <DiceHidden />
         <FairnessTesterButton />
         <PluginGate>

@@ -83,26 +83,33 @@ export const useDiceRollStore = create<DiceRollState>()(
   }))
 );
 
-/** Recursively update the ids of a draft to reroll dice */
+/** Recursively update the ids of a draft to reroll dice while preserving visual overrides */
 function rerollDraft(
   diceRoll: any,
   ids: string[] | undefined,
   manualThrows: Record<string, DiceThrow> | undefined,
   rollValues: any,
   rollTransforms: any,
-  rollThrows: any
+  rollThrows: any,
+  rootOverrides?: Record<string, any>
 ) {
   if (!diceRoll || !diceRoll.dice) return;
-  
-  for (let dieOrDice of diceRoll.dice) {
+  const overrides = rootOverrides ?? diceRoll.dieOverrides;
+
+  for (const dieOrDice of diceRoll.dice) {
     if (isDie(dieOrDice)) {
       if (!ids || ids.includes(dieOrDice.id)) {
-        delete rollValues[dieOrDice.id];
-        delete rollTransforms[dieOrDice.id];
-        delete rollThrows[dieOrDice.id];
-        const manualThrow = manualThrows?.[dieOrDice.id];
+        const oldId = dieOrDice.id;
+        delete rollValues[oldId];
+        delete rollTransforms[oldId];
+        delete rollThrows[oldId];
+        const manualThrow = manualThrows?.[oldId];
         const id = generateDiceId();
         dieOrDice.id = id;
+        if (overrides && overrides[oldId]) {
+          overrides[id] = overrides[oldId];
+          delete overrides[oldId];
+        }
         rollValues[id] = null;
         rollTransforms[id] = null;
         if (manualThrow) {
@@ -118,7 +125,8 @@ function rerollDraft(
         manualThrows,
         rollValues,
         rollTransforms,
-        rollThrows
+        rollThrows,
+        overrides
       );
     }
   }

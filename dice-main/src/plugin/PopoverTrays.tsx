@@ -1,4 +1,4 @@
-// Path: src/plugin/PopoverTrays.tsx
+// File: src/plugin/PopoverTrays.tsx
 import OBR, { Player } from "@owlbear-rodeo/sdk";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Box from "@mui/material/Box";
@@ -15,6 +15,16 @@ import { RoomRollHistory } from "../controls/history";
 import { DiceRoll } from "../types/DiceRoll";
 import { DiceThrow } from "../types/DiceThrow";
 import { DiceTransform } from "../types/DiceTransform";
+import {
+  compactRollForRoomBuffer,
+  evaluateCriticalFromGroups,
+  saveRollsBatchToDb,
+  saveRollToDb,
+} from "../controls/historyDb";
+import { usePreferencesStore } from "../controls/preferencesStore";
+import { playCriticalSound } from "../controls/CriticalEffectOverlay";
+
+const ROOM_BUFFER_LIMIT = 8;
 
 interface BroadcastRollPayload {
   rollId: string;
@@ -38,8 +48,9 @@ export function PopoverTrays() {
   const [activeConnectionId, setActiveConnectionId] = useState<string | null>(null);
 
   const lastSeenRollIdRef = useRef<Record<string, string>>({});
+  const processedHistoryIdsRef = useRef<Set<string>>(new Set());
+  const gmRoomBufferRef = useRef<RoomRollHistory[]>([]);
 
-  // Activate a player's tray and immediately bring it to the front
   const activatePlayerTray = useCallback((connectionId: string, rollId: string) => {
     lastSeenRollIdRef.current[connectionId] = rollId;
     setRollIds((prev) => ({
@@ -105,7 +116,7 @@ export function PopoverTrays() {
     });
   }, [processIncomingPlayer]);
 
-  // Listen for broadcast roll snapshots
+  // Listen for live 3D popover snapshots
   useEffect(() => {
     return OBR.broadcast.onMessage(getPluginId("popover-roll"), (event) => {
       const data = event.data as BroadcastRollPayload;
@@ -160,7 +171,6 @@ export function PopoverTrays() {
     });
   }, [activatePlayerTray]);
 
-  // Remove disconnected players from visible trays
   useEffect(() => {
     const playerIds = players.map((p) => p.connectionId);
     setVisibleTrays((visible) =>
@@ -168,7 +178,6 @@ export function PopoverTrays() {
     );
   }, [players]);
 
-  // Keep activeConnectionId valid when trays close or expire
   useEffect(() => {
     if (visibleTrays.length === 0) {
       setActiveConnectionId(null);
@@ -177,79 +186,98 @@ export function PopoverTrays() {
     }
   }, [visibleTrays, activeConnectionId]);
 
-  // Global audio listener for critical rolls
+  // Always-on history collector, GM catch-up buffer manager, and global critical audio engine
   useEffect(() => {
-    let lastProcessedHistoryId: string | null = null;
+    const historyKey = getPluginId("rollHistory");
+    let isMounted = true;
+    let role: "GM" | "PLAYER" = "PLAYER";
 
-    const playGlobalTone = (type: "SUCCESS" | "FAILURE") => {
-      try {
-        const audioSrc = type === "SUCCESS" ? "/success.mp3" : "/failure.mp3";
-        const audio = new Audio(audioSrc);
-        audio.volume = 0.1;
-        audio.play().catch((e) => {
-          console.warn("Audio play blocked by browser", e);
-        });
-      } catch (e) {
-        console.warn("Audio error", e);
+    const trackProcessedId = (id: string) => {
+      const set = processedHistoryIdsRef.current;
+      if (set.has(id)) return false;
+      set.add(id);
+      if (set.size > 300) {
+        const first = set.values().next().value;
+        if (first) set.delete(first);
       }
+      return true;
     };
 
-    const evaluateRollAudio = (latestRoll: RoomRollHistory) => {
-      if (!latestRoll || latestRoll.id === lastProcessedHistoryId) return;
-      lastProcessedHistoryId = latestRoll.id;
+    const handleIncomingRollEntry = async (entry: RoomRollHistory, triggerAudio: boolean) => {
+      if (!entry || !entry.id) return;
+      const isNew = trackProcessedId(entry.id);
+      if (!isNew) return;
 
-      let has20 = false;
-      let has1 = false;
+      const resolvedCrit =
+        entry.criticalStatus !== undefined
+          ? entry.criticalStatus
+          : evaluateCriticalFromGroups(entry.groups, entry.dice, entry.combination);
 
-      const processDiceGroup = (combination: string, diceList: any[]) => {
-        if (combination === "HIGHEST" || combination === "LOWEST") {
-          const d20s = diceList.filter((d) => d.type === "D20");
-          if (d20s.length > 0) {
-            const vals = d20s.map((d) => d.value || 0);
-            const finalVal =
-              combination === "HIGHEST" ? Math.max(...vals) : Math.min(...vals);
-            if (finalVal === 20) has20 = true;
-            if (finalVal === 1) has1 = true;
-          }
-        } else {
-          diceList.forEach((d) => {
-            if (d.type === "D20") {
-              if (d.value === 20) has20 = true;
-              if (d.value === 1) has1 = true;
-            }
-          });
-        }
+      const normalizedEntry: RoomRollHistory = {
+        ...entry,
+        criticalStatus: resolvedCrit,
       };
 
-      if (latestRoll.groups && latestRoll.groups.length > 0) {
-        latestRoll.groups.forEach((group) => {
-          processDiceGroup(group.combination || "SUM", group.dice);
-        });
-      } else if ((latestRoll as any).dice) {
-        processDiceGroup(
-          latestRoll.combination || "SUM",
-          (latestRoll as any).dice
-        );
+      // Always store in local IndexedDB regardless of whether sidebar is open
+      await saveRollToDb(OBR.room.id, normalizedEntry, true);
+
+      // Play global critical stinger for everyone on public rolls
+      if (triggerAudio && resolvedCrit) {
+        const prefs = usePreferencesStore.getState();
+        if (prefs.effectIntensity !== "off") {
+          playCriticalSound(resolvedCrit, prefs.critVolume);
+        }
       }
 
-      if (has20) {
-        playGlobalTone("SUCCESS");
-      } else if (has1) {
-        playGlobalTone("FAILURE");
+      // GM maintains a tiny catch-up buffer in room metadata for late joiners
+      if (role === "GM" && !normalizedEntry.hidden) {
+        const alreadyInBuffer = gmRoomBufferRef.current.some(
+          (item) => item.id === normalizedEntry.id
+        );
+        if (!alreadyInBuffer) {
+          const compact = compactRollForRoomBuffer(normalizedEntry);
+          const nextBuffer = [...gmRoomBufferRef.current, compact].slice(-ROOM_BUFFER_LIMIT);
+          gmRoomBufferRef.current = nextBuffer;
+          OBR.room.setMetadata({ [historyKey]: nextBuffer }).catch(() => {});
+        }
       }
     };
 
-    OBR.room.getMetadata().then((metadata) => {
-      const history = metadata[getPluginId("rollHistory")] as RoomRollHistory[];
-      if (history && history.length > 0) {
-        lastProcessedHistoryId = history[history.length - 1].id;
+    const initAlwaysOnSync = async () => {
+      const [currentRole, roomMeta] = await Promise.all([
+        OBR.player.getRole(),
+        OBR.room.getMetadata(),
+      ]);
+      if (!isMounted) return;
+      role = currentRole;
+
+      const initialBuffer = roomMeta[historyKey];
+      if (Array.isArray(initialBuffer) && initialBuffer.length > 0) {
+        const list = initialBuffer as RoomRollHistory[];
+        gmRoomBufferRef.current = list;
+        list.forEach((item) => {
+          if (item?.id) processedHistoryIdsRef.current.add(item.id);
+        });
+        await saveRollsBatchToDb(OBR.room.id, list, true);
       }
+    };
+
+    initAlwaysOnSync();
+
+    const unsubRole = OBR.player.onChange((player) => {
+      role = player.role;
     });
 
     const unsubRoom = OBR.room.onMetadataChange((metadata) => {
-      const history = metadata[getPluginId("rollHistory")] as RoomRollHistory[];
-      if (!history || history.length === 0) return;
-      evaluateRollAudio(history[history.length - 1]);
+      const buffer = metadata[historyKey];
+      if (!Array.isArray(buffer) || buffer.length === 0) return;
+      const list = buffer as RoomRollHistory[];
+      gmRoomBufferRef.current = list;
+      const unseen = list.filter((item) => item?.id && !processedHistoryIdsRef.current.has(item.id));
+      if (unseen.length > 0) {
+        unseen.forEach((item) => trackProcessedId(item.id));
+        saveRollsBatchToDb(OBR.room.id, unseen, true);
+      }
     });
 
     const unsubBroadcast = OBR.broadcast.onMessage(
@@ -257,14 +285,30 @@ export function PopoverTrays() {
       (event) => {
         const entry = event.data as RoomRollHistory;
         if (entry) {
-          evaluateRollAudio(entry);
+          handleIncomingRollEntry(entry, true);
         }
       }
     );
 
+    // Receive bulk history resync batches pushed by GM
+    const unsubBatchSync = OBR.broadcast.onMessage(
+      getPluginId("roll-history-sync-batch"),
+      (event) => {
+        const entries = event.data as RoomRollHistory[];
+        if (!Array.isArray(entries) || entries.length === 0) return;
+        entries.forEach((item) => {
+          if (item?.id) processedHistoryIdsRef.current.add(item.id);
+        });
+        saveRollsBatchToDb(OBR.room.id, entries, true);
+      }
+    );
+
     return () => {
+      isMounted = false;
+      unsubRole();
       unsubRoom();
       unsubBroadcast();
+      unsubBatchSync();
     };
   }, []);
 
@@ -287,7 +331,6 @@ export function PopoverTrays() {
     }
   }
 
-  // Close all active trays at once when clicking the close button
   function handleCloseAllTrays() {
     setDismissAllCount((prev) => prev + 1);
     setVisibleTrays([]);
@@ -309,7 +352,6 @@ export function PopoverTrays() {
     setActiveConnectionId(visibleTrays[nextIndex]);
   }
 
-  // Merge party players with any cached roll data
   const renderedPlayers = useMemo(() => {
     return players.map((p) => cachedPlayers[p.connectionId] || p);
   }, [players, cachedPlayers]);
@@ -321,15 +363,15 @@ export function PopoverTrays() {
       OBR.popover.setHeight(getPluginId("popover"), 0);
       OBR.popover.setWidth(getPluginId("popover"), 0);
     } else {
-      OBR.popover.setHeight(getPluginId("popover"), 298);
+      OBR.popover.setHeight(getPluginId("popover"), 314);
       OBR.popover.setWidth(getPluginId("popover"), 266);
     }
   }, [hidden]);
 
   const controlBg =
     theme.palette.mode === "dark"
-      ? "rgba(30, 34, 49, 0.75)"
-      : "rgba(255, 255, 255, 0.85)";
+      ? "rgba(30, 34, 49, 0.78)"
+      : "rgba(255, 255, 255, 0.88)";
   const controlHoverBg =
     theme.palette.mode === "dark"
       ? "rgba(30, 34, 49, 0.95)"
@@ -370,7 +412,7 @@ export function PopoverTrays() {
                 position: "absolute",
                 top: 14,
                 right: 14,
-                zIndex: 10,
+                zIndex: 35,
                 width: 28,
                 height: 28,
                 bgcolor: controlBg,
@@ -395,7 +437,7 @@ export function PopoverTrays() {
                     left: 14,
                     top: "125px",
                     transform: "translateY(-50%)",
-                    zIndex: 10,
+                    zIndex: 35,
                     width: 28,
                     height: 28,
                     bgcolor: controlBg,
@@ -418,7 +460,7 @@ export function PopoverTrays() {
                     right: 14,
                     top: "125px",
                     transform: "translateY(-50%)",
-                    zIndex: 10,
+                    zIndex: 35,
                     width: 28,
                     height: 28,
                     bgcolor: controlBg,
