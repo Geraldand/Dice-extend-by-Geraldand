@@ -23,16 +23,16 @@ import { useDiceRollStore } from "../dice/store";
 import { usePreferencesStore } from "../controls/preferencesStore";
 import {
   CriticalEffectOverlay,
+  isSpecialEasterEggRoll,
   evaluateCriticalFromDiceRoll,
   playCriticalSound,
 } from "../controls/CriticalEffectOverlay";
-import { CriticalEffectTheme, FumbleEffectTheme } from "../types/DiceRoll";
+import { CriticalEffectTheme } from "../types/DiceRoll";
 
 interface PreviewEffectState {
   status: "SUCCESS" | "FAILURE";
   key: number;
   critTheme?: CriticalEffectTheme;
-  fumbleTheme?: FumbleEffectTheme;
 }
 
 export function InteractiveTray() {
@@ -44,8 +44,7 @@ export function InteractiveTray() {
   const trayVolume = usePreferencesStore((state) => state.trayVolume);
   const critVolume = usePreferencesStore((state) => state.critVolume);
   const effectIntensity = usePreferencesStore((state) => state.effectIntensity);
-  const localCritTheme = usePreferencesStore((state) => state.critTheme);
-  const localFumbleTheme = usePreferencesStore((state) => state.fumbleTheme);
+  const localEffectTheme = usePreferencesStore((state) => state.effectTheme);
 
   const [previewEffect, setPreviewEffect] = useState<PreviewEffectState | null>(null);
 
@@ -54,19 +53,16 @@ export function InteractiveTray() {
       const detail = (event as CustomEvent).detail as {
         status: "SUCCESS" | "FAILURE";
         critTheme?: CriticalEffectTheme;
-        fumbleTheme?: FumbleEffectTheme;
       };
       if (!detail?.status) return;
+      const prefs = usePreferencesStore.getState();
+      const targetTheme = detail.critTheme || prefs.effectTheme;
       setPreviewEffect({
         status: detail.status,
         key: Date.now(),
-        critTheme: detail.critTheme,
-        fumbleTheme: detail.fumbleTheme,
+        critTheme: targetTheme,
       });
-      const prefs = usePreferencesStore.getState();
-      if (prefs.effectIntensity !== "off") {
-        playCriticalSound(detail.status, prefs.critVolume);
-      }
+      playCriticalSound(detail.status, prefs.critVolume, targetTheme);
     };
     window.addEventListener("obr-dice-preview-effect", handlePreview);
     return () => window.removeEventListener("obr-dice-preview-effect", handlePreview);
@@ -82,37 +78,36 @@ export function InteractiveTray() {
     return `${Object.keys(rollThrows).join("_")}_${Object.values(rollValues).join("_")}`;
   }, [roll, criticalStatus, rollThrows, rollValues]);
 
-  // Clear preview state once a real roll produces a critical result
   useEffect(() => {
     if (triggerKey) {
       setPreviewEffect(null);
     }
   }, [triggerKey]);
 
-  const lastHiddenSoundKeyRef = useRef<string>("");
+  // Play local critical audio directly inside the active user gesture frame for all own rolls
+  const lastSoundKeyRef = useRef<string>("");
   useEffect(() => {
     if (
-      roll?.hidden &&
       criticalStatus &&
       triggerKey &&
-      triggerKey !== lastHiddenSoundKeyRef.current &&
+      triggerKey !== lastSoundKeyRef.current &&
       effectIntensity !== "off"
     ) {
-      lastHiddenSoundKeyRef.current = triggerKey;
-      playCriticalSound(criticalStatus, critVolume);
+      lastSoundKeyRef.current = triggerKey;
+      const activeTheme = roll?.critTheme || localEffectTheme;
+  const isSpecial = isSpecialEasterEggRoll(roll);
+  playCriticalSound(criticalStatus, critVolume, activeTheme, { isSpecial });
     }
-  }, [roll?.hidden, criticalStatus, triggerKey, effectIntensity, critVolume]);
+  }, [criticalStatus, triggerKey, effectIntensity, critVolume, roll?.critTheme, localEffectTheme]);
 
   const subtitleText = previewEffect
-    ? "效果預覽測試"
+    ? ""
     : [roll?.characterName, roll?.label].filter(Boolean).join("・");
 
   const activeOverlayStatus = previewEffect ? previewEffect.status : criticalStatus;
   const activeOverlayKey = previewEffect ? `preview_${previewEffect.key}` : triggerKey;
-  const activeCritTheme =
-    previewEffect?.critTheme || roll?.critTheme || localCritTheme;
-  const activeFumbleTheme =
-    previewEffect?.fumbleTheme || roll?.fumbleTheme || localFumbleTheme;
+  const activeTheme =
+    previewEffect?.critTheme || roll?.critTheme || localEffectTheme;
 
   return (
     <Box
@@ -160,8 +155,7 @@ export function InteractiveTray() {
       <CriticalEffectOverlay
         status={activeOverlayStatus}
         triggerKey={activeOverlayKey}
-        critTheme={activeCritTheme}
-        fumbleTheme={activeFumbleTheme}
+        critTheme={activeTheme}
         intensity={previewEffect ? "dramatic" : effectIntensity}
         subtitle={subtitleText}
       />

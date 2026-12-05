@@ -2,7 +2,7 @@
 import { Environment } from "@react-three/drei";
 import { Canvas } from "@react-three/fiber";
 import { Player } from "@owlbear-rodeo/sdk";
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 import Box from "@mui/material/Box";
 import Slide from "@mui/material/Slide";
 import Typography from "@mui/material/Typography";
@@ -22,8 +22,54 @@ import {
   getCritSuccessMeta,
   usePreferencesStore,
 } from "../controls/preferencesStore";
+import { Dice } from "../types/Dice";
+import { isDie } from "../types/Die";
 
 const POPOVER_DURATION_MS = 40000;
+
+function getDieMaxSides(type: string): number {
+  switch (type) {
+    case "D4": return 4;
+    case "D6": return 6;
+    case "D8": return 8;
+    case "D10": return 10;
+    case "D12": return 12;
+    case "D20": return 20;
+    case "D100": return 100;
+    default: return 20;
+  }
+}
+
+function getDiceRange(dice: Dice): { min: number; max: number } {
+  const bonus = dice.bonus || 0;
+  if (
+    dice.dice.length === 2 &&
+    (dice.combination === undefined || dice.combination === "SUM") &&
+    isDie(dice.dice[0]) &&
+    isDie(dice.dice[1]) &&
+    dice.dice[0].type === "D100" &&
+    dice.dice[1].type === "D10"
+  ) {
+    return { min: 1 + bonus, max: 100 + bonus };
+  }
+
+  const childRanges = dice.dice.map((item) =>
+    isDie(item) ? { min: 1, max: getDieMaxSides(item.type) } : getDiceRange(item)
+  );
+  if (childRanges.length === 0) return { min: bonus, max: bonus };
+
+  if (dice.combination === "HIGHEST" || dice.combination === "LOWEST") {
+    return {
+      min: Math.min(...childRanges.map((r) => r.min)) + bonus,
+      max: Math.max(...childRanges.map((r) => r.max)) + bonus,
+    };
+  }
+
+  return {
+    min: childRanges.reduce((acc, r) => acc + r.min, 0) + bonus,
+    max: childRanges.reduce((acc, r) => acc + r.max, 0) + bonus,
+  };
+}
 
 export function PopoverTray({
   player,
@@ -50,11 +96,11 @@ export function PopoverTray({
   const theme = useTheme();
   const trayVolume = usePreferencesStore((state) => state.trayVolume);
   const effectIntensity = usePreferencesStore((state) => state.effectIntensity);
-  const localCritTheme = usePreferencesStore((state) => state.critTheme);
-  const localFumbleTheme = usePreferencesStore((state) => state.fumbleTheme);
+  const localEffectTheme = usePreferencesStore((state) => state.effectTheme);
 
   const hidden = !diceRoll || Boolean(diceRoll.hidden);
   const [timedOut, setTimedOut] = useState(true);
+  const [rollingDisplayNum, setRollingDisplayNum] = useState<number | null>(null);
 
   const onToggleRef = useRef(onToggle);
   useEffect(() => {
@@ -88,19 +134,34 @@ export function PopoverTray({
   }, [hidden, timedOut, player.connectionId]);
 
   const shouldShow = !hidden && !timedOut;
+  const rollRange = useMemo(
+    () => (diceRoll ? getDiceRange(diceRoll) : { min: 1, max: 20 }),
+    [diceRoll]
+  );
 
-  const activeCritTheme = diceRoll?.critTheme || localCritTheme;
-  const activeFumbleTheme = diceRoll?.fumbleTheme || localFumbleTheme;
+  // Tumble random numbers within the roll's valid range while remote dice are rolling
+  useEffect(() => {
+    if (!shouldShow || finishedRolling || !diceRoll) {
+      setRollingDisplayNum(null);
+      return;
+    }
+    const span = Math.max(1, rollRange.max - rollRange.min + 1);
+    setRollingDisplayNum(Math.floor(Math.random() * span) + rollRange.min);
+    const interval = window.setInterval(() => {
+      setRollingDisplayNum(Math.floor(Math.random() * span) + rollRange.min);
+    }, 70);
+    return () => window.clearInterval(interval);
+  }, [shouldShow, finishedRolling, diceRoll, rollRange.min, rollRange.max]);
+
+  const activeTheme = diceRoll?.critTheme || localEffectTheme;
   const critColor =
     criticalStatus === "SUCCESS"
-      ? getCritSuccessMeta(activeCritTheme).primary
+      ? getCritSuccessMeta(activeTheme).primary
       : criticalStatus === "FAILURE"
-      ? getCritFailureMeta(activeFumbleTheme).primary
+      ? getCritFailureMeta(activeTheme).primary
       : undefined;
 
-  const displayOwner = diceRoll?.characterName
-    ? `${diceRoll.characterName}`
-    : player?.name;
+  const displayOwner = diceRoll?.characterName || player?.name;
   const subtitleText = [displayOwner, diceRoll?.label].filter(Boolean).join("・");
 
   return (
@@ -155,12 +216,10 @@ export function PopoverTray({
             </TraySuspense>
           </Box>
 
-          {/* Dramatic critical / fumble overlay visible to all remote players */}
           <CriticalEffectOverlay
             status={finishedRolling ? criticalStatus : null}
             triggerKey={finishedRolling && rollId ? rollId : ""}
-            critTheme={activeCritTheme}
-            fumbleTheme={activeFumbleTheme}
+            critTheme={activeTheme}
             intensity={effectIntensity}
             subtitle={subtitleText}
             compactSize
@@ -185,15 +244,19 @@ export function PopoverTray({
               textAlign="center"
               fontWeight={700}
               lineHeight={1.25}
-              sx={{ maxWidth: "100%" }}
+              sx={{ maxWidth: "100%", fontVariantNumeric: "tabular-nums" }}
               noWrap
             >
               <span style={{ color: player?.color }}>{displayOwner}</span>
-              {finishedRolling && (
+              {finishedRolling ? (
                 <span style={{ marginLeft: 6, color: critColor || "inherit", fontWeight: 900 }}>
                   | {finalValue}
                 </span>
-              )}
+              ) : rollingDisplayNum !== null ? (
+                <span style={{ marginLeft: 6, opacity: 0.55, fontWeight: 700 }}>
+                  | {rollingDisplayNum}
+                </span>
+              ) : null}
               {finishedRolling && criticalStatus === "SUCCESS" && (
                 <span style={{ color: critColor, fontWeight: 900, marginLeft: 6 }}>
                   大成功

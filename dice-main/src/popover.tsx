@@ -1,3 +1,4 @@
+// File: src/popover.tsx
 import React from "react";
 import ReactDOM from "react-dom/client";
 
@@ -8,6 +9,10 @@ import { GlobalStyles } from "./GlobalStyles";
 import { PluginThemeProvider } from "./plugin/PluginThemeProvider";
 import { PopoverTrays } from "./plugin/PopoverTrays";
 import { PluginGate } from "./plugin/PluginGate";
+import { SessionSummaryModal } from "./controls/SessionSummaryModal";
+
+const isSummaryModal =
+  new URLSearchParams(window.location.search).get("mode") === "summary";
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
@@ -15,7 +20,7 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
       <CssBaseline />
       <GlobalStyles />
       <PluginGate>
-        <PopoverTrays />
+        {isSummaryModal ? <SessionSummaryModal /> : <PopoverTrays />}
       </PluginGate>
     </PluginThemeProvider>
   </React.StrictMode>

@@ -4,7 +4,6 @@ import { ThreeEvent, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 
 import { Die } from "../types/Die";
-import { DieVisualOverride } from "../types/DiceRoll";
 import { Dice } from "./Dice";
 import { useDiceRollStore } from "./store";
 import { DiceVector3 } from "../types/DiceVector3";
@@ -28,7 +27,6 @@ type DragState = { p: { x: number; z: number }; t: number };
 export function InteractiveDice(
   props: JSX.IntrinsicElements["group"] & {
     die: Die;
-    visualOverride?: DieVisualOverride;
   }
 ) {
   const diceRef = useRef<THREE.Group>(null);

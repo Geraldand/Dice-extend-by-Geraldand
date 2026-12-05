@@ -1,3 +1,4 @@
+// File: src/tests/FairnessTesterButton.tsx
 import Tooltip from "@mui/material/Tooltip";
 import { useDiceControlsStore } from "../controls/store";
 import IconButton from "@mui/material/IconButton";
@@ -10,8 +11,8 @@ export function FairnessTesterButton() {
   );
 
   return (
-    <Tooltip title="Fairness" placement="top" disableInteractive>
-      <IconButton id="history-button" onClick={() => toggleFairnessTester()}>
+    <Tooltip title="統計" placement="top" disableInteractive>
+      <IconButton id="fairness-button" onClick={() => toggleFairnessTester()}>
         <FairnessIcon />
       </IconButton>
     </Tooltip>

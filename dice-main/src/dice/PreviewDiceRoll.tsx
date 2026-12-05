@@ -6,7 +6,7 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { getDiceToRoll, useDiceControlsStore } from "../controls/store";
 import { DiceType } from "../types/DiceType";
 import { getDieFromDice } from "../helpers/getDieFromDice";
-import { DiceRoll, DieVisualOverride } from "../types/DiceRoll";
+import { DiceRoll } from "../types/DiceRoll";
 import { Dice } from "./Dice";
 import { DiceThrower } from "../helpers/DiceThrower";
 import { DiceVector3 } from "../types/DiceVector3";
@@ -16,10 +16,6 @@ import { useAudioListener } from "../audio/AudioListenerProvider";
 import { getNextBuffer } from "../audio/getAudioBuffer";
 import { random } from "../helpers/random";
 import { WeightClass } from "../types/WeightClass";
-import {
-  buildDieOverrideForType,
-  usePreferencesStore,
-} from "../controls/preferencesStore";
 
 export function PreviewDiceRoll() {
   const counts = useDiceControlsStore((state) => state.diceCounts);
@@ -28,16 +24,6 @@ export function PreviewDiceRoll() {
   const defaultDiceCounts = useDiceControlsStore(
     (state) => state.defaultDiceCounts
   );
-
-  const globalTint = usePreferencesStore((state) => state.globalTint);
-  const customTints = usePreferencesStore((state) => state.customTints);
-  const roughnessOffset = usePreferencesStore((state) => state.roughnessOffset);
-  const metalnessOffset = usePreferencesStore((state) => state.metalnessOffset);
-  const { invalidate } = useThree();
-
-  useEffect(() => {
-    invalidate();
-  }, [globalTint, customTints, roughnessOffset, metalnessOffset, invalidate]);
 
   const diceRoll = useMemo<DiceRoll>(() => {
     return { dice: getDiceToRoll(counts, advantage, diceById) };
@@ -105,29 +91,16 @@ export function PreviewDiceRoll() {
     }
   }, [rollPressTime, listener, diceWeight]);
 
-  const prefsSnapshot = useMemo(
-    () => ({
-      ...usePreferencesStore.getState(),
-      globalTint,
-      customTints,
-      roughnessOffset,
-      metalnessOffset,
-    }),
-    [globalTint, customTints, roughnessOffset, metalnessOffset]
-  );
-
   return (
     <group ref={groupRef} position={[0, -0.8, 0]}>
       {dice.map((die, index) => {
         const dieThrow = diceThrower.getDiceThrow(index);
         const p = dieThrow.position;
         const r = dieThrow.rotation;
-        const visualOverride = buildDieOverrideForType(die.type, prefsSnapshot);
         return (
           <AnimatedDice
             key={index}
             die={die}
-            visualOverride={visualOverride}
             p={p}
             r={r}
             rollPressTime={rollPressTime}
@@ -140,13 +113,11 @@ export function PreviewDiceRoll() {
 
 function AnimatedDice({
   die,
-  visualOverride,
   p,
   r,
   rollPressTime,
 }: {
   die: Die;
-  visualOverride?: DieVisualOverride;
   p: DiceVector3;
   r: DiceQuaternion;
   rollPressTime: number | null;
@@ -194,7 +165,6 @@ function AnimatedDice({
         <Dice
           userData={{ dieId: die.id }}
           die={die}
-          visualOverride={visualOverride}
           quaternion={[r.x, r.y, r.z, r.w]}
         />
       </group>

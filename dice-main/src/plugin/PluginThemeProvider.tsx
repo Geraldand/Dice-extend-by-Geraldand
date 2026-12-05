@@ -2,36 +2,31 @@
 import { Theme as MuiTheme, createTheme } from "@mui/material/styles";
 import ThemeProvider from "@mui/material/styles/ThemeProvider";
 import OBR, { Theme } from "@owlbear-rodeo/sdk";
-import { useEffect, useMemo, useState } from "react";
-import {
-  getUiAccentTheme,
-  UiAccentThemeId,
-  usePreferencesStore,
-} from "../controls/preferencesStore";
+import { useEffect, useState } from "react";
 
-// File: src/plugin/PluginThemeProvider.tsx
-function buildTheme(obrTheme: Theme | undefined, accentId: UiAccentThemeId): MuiTheme {
-  const accent = getUiAccentTheme(accentId);
-  const isLight = obrTheme?.mode === "LIGHT";
-
+function getTheme(theme?: Theme) {
   return createTheme({
-    palette: {
-      mode: isLight ? "light" : "dark",
-      ...(obrTheme?.text ? { text: obrTheme.text } : {}),
-      primary: {
-        main: isLight ? accent.dark : accent.main,
-        light: accent.light,
-        dark: accent.dark,
-        contrastText: isLight ? "#ffffff" : "#0f172a",
-      },
-      secondary: obrTheme?.secondary || {
-        main: accent.light,
-      },
-      background: obrTheme?.background || {
-        paper: isLight ? "#f4f6fb" : "#222639",
-        default: isLight ? "#ffffff" : "#1e2231",
-      },
-    },
+    palette: theme
+      ? {
+          mode: theme.mode === "LIGHT" ? "light" : "dark",
+          ...(theme.text ? { text: theme.text } : {}),
+          ...(theme.primary ? { primary: theme.primary } : {}),
+          ...(theme.secondary ? { secondary: theme.secondary } : {}),
+          ...(theme.background ? { background: theme.background } : {}),
+        }
+      : {
+          mode: "dark",
+          primary: {
+            main: "#bb99ff",
+          },
+          secondary: {
+            main: "#ee99ff",
+          },
+          background: {
+            paper: "#222639",
+            default: "#1e2231",
+          },
+        },
     shape: {
       borderRadius: 16,
     },
@@ -51,9 +46,10 @@ function buildTheme(obrTheme: Theme | undefined, accentId: UiAccentThemeId): Mui
       MuiDialog: {
         styleOverrides: {
           paper: {
-            backgroundImage: isLight
-              ? "linear-gradient(rgba(0, 0, 0, 0.04), rgba(0, 0, 0, 0.04))"
-              : "linear-gradient(rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.06))",
+            backgroundImage:
+              theme?.mode === "LIGHT"
+                ? "linear-gradient(rgba(0, 0, 0, 0.05), rgba(0, 0, 0, 0.05))"
+                : "linear-gradient(rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.07))",
           },
         },
       },
@@ -66,8 +62,7 @@ export function PluginThemeProvider({
 }: {
   children?: React.ReactNode;
 }) {
-  const uiAccent = usePreferencesStore((state) => state.uiAccent);
-  const [obrTheme, setObrTheme] = useState<Theme | undefined>(undefined);
+  const [theme, setTheme] = useState<MuiTheme>(() => getTheme());
   const [ready, setReady] = useState(() => OBR.isReady);
 
   useEffect(() => {
@@ -78,12 +73,13 @@ export function PluginThemeProvider({
 
   useEffect(() => {
     if (ready) {
-      OBR.theme.getTheme().then(setObrTheme);
-      return OBR.theme.onChange(setObrTheme);
+      const updateTheme = (obrTheme: Theme) => {
+        setTheme(getTheme(obrTheme));
+      };
+      OBR.theme.getTheme().then(updateTheme);
+      return OBR.theme.onChange(updateTheme);
     }
   }, [ready]);
-
-  const theme = useMemo(() => buildTheme(obrTheme, uiAccent), [obrTheme, uiAccent]);
 
   return <ThemeProvider theme={theme}>{children}</ThemeProvider>;
 }

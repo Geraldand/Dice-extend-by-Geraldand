@@ -16,15 +16,17 @@ import { DiceRoll } from "../types/DiceRoll";
 import { DiceThrow } from "../types/DiceThrow";
 import { DiceTransform } from "../types/DiceTransform";
 import {
-  compactRollForRoomBuffer,
   evaluateCriticalFromGroups,
+  loadRoomRollsFromDb,
   saveRollsBatchToDb,
   saveRollToDb,
 } from "../controls/historyDb";
 import { usePreferencesStore } from "../controls/preferencesStore";
 import { playCriticalSound } from "../controls/CriticalEffectOverlay";
-
-const ROOM_BUFFER_LIMIT = 8;
+import {
+  SESSION_SUMMARY_STORAGE_KEY,
+  SessionSummaryPayload,
+} from "../controls/sessionSummary";
 
 interface BroadcastRollPayload {
   rollId: string;
@@ -49,7 +51,6 @@ export function PopoverTrays() {
 
   const lastSeenRollIdRef = useRef<Record<string, string>>({});
   const processedHistoryIdsRef = useRef<Set<string>>(new Set());
-  const gmRoomBufferRef = useRef<RoomRollHistory[]>([]);
 
   const activatePlayerTray = useCallback((connectionId: string, rollId: string) => {
     lastSeenRollIdRef.current[connectionId] = rollId;
@@ -116,7 +117,6 @@ export function PopoverTrays() {
     });
   }, [processIncomingPlayer]);
 
-  // Listen for live 3D popover snapshots
   useEffect(() => {
     return OBR.broadcast.onMessage(getPluginId("popover-roll"), (event) => {
       const data = event.data as BroadcastRollPayload;
@@ -186,11 +186,13 @@ export function PopoverTrays() {
     }
   }, [visibleTrays, activeConnectionId]);
 
-  // Always-on history collector, GM catch-up buffer manager, and global critical audio engine
+  // Always-on broadcast history collector, zero-metadata catch-up, and remote critical audio
   useEffect(() => {
     const historyKey = getPluginId("rollHistory");
     let isMounted = true;
     let role: "GM" | "PLAYER" = "PLAYER";
+    let myPlayerId = "";
+    let lastCatchupSentAt = 0;
 
     const trackProcessedId = (id: string) => {
       const set = processedHistoryIdsRef.current;
@@ -218,47 +220,52 @@ export function PopoverTrays() {
         criticalStatus: resolvedCrit,
       };
 
-      // Always store in local IndexedDB regardless of whether sidebar is open
       await saveRollToDb(OBR.room.id, normalizedEntry, true);
 
-      // Play global critical stinger for everyone on public rolls
-      if (triggerAudio && resolvedCrit) {
+      const isRemoteRoll = !myPlayerId || entry.playerId !== myPlayerId;
+      if (triggerAudio && isRemoteRoll && resolvedCrit) {
         const prefs = usePreferencesStore.getState();
         if (prefs.effectIntensity !== "off") {
-          playCriticalSound(resolvedCrit, prefs.critVolume);
-        }
-      }
-
-      // GM maintains a tiny catch-up buffer in room metadata for late joiners
-      if (role === "GM" && !normalizedEntry.hidden) {
-        const alreadyInBuffer = gmRoomBufferRef.current.some(
-          (item) => item.id === normalizedEntry.id
-        );
-        if (!alreadyInBuffer) {
-          const compact = compactRollForRoomBuffer(normalizedEntry);
-          const nextBuffer = [...gmRoomBufferRef.current, compact].slice(-ROOM_BUFFER_LIMIT);
-          gmRoomBufferRef.current = nextBuffer;
-          OBR.room.setMetadata({ [historyKey]: nextBuffer }).catch(() => {});
+          playCriticalSound(resolvedCrit, prefs.critVolume, entry.critTheme || prefs.effectTheme, {
+            isSpecial: Boolean(entry.isSpecialCrit),
+          });
         }
       }
     };
 
     const initAlwaysOnSync = async () => {
-      const [currentRole, roomMeta] = await Promise.all([
+      const [currentRole, playerId, roomMeta] = await Promise.all([
         OBR.player.getRole(),
+        OBR.player.getId(),
         OBR.room.getMetadata(),
       ]);
       if (!isMounted) return;
       role = currentRole;
+      myPlayerId = playerId;
 
-      const initialBuffer = roomMeta[historyKey];
-      if (Array.isArray(initialBuffer) && initialBuffer.length > 0) {
-        const list = initialBuffer as RoomRollHistory[];
-        gmRoomBufferRef.current = list;
+      // Migrate any legacy room metadata history into IndexedDB and clear the key to free room quota
+      const legacyBuffer = roomMeta[historyKey];
+      if (Array.isArray(legacyBuffer) && legacyBuffer.length > 0) {
+        const list = legacyBuffer as RoomRollHistory[];
         list.forEach((item) => {
           if (item?.id) processedHistoryIdsRef.current.add(item.id);
         });
         await saveRollsBatchToDb(OBR.room.id, list, true);
+      }
+
+      if (currentRole === "GM" && roomMeta[historyKey] !== undefined) {
+        OBR.room.setMetadata({ [historyKey]: undefined }).catch(() => {});
+      }
+
+      // Ask GM for recent public rolls via broadcast without touching room metadata
+      if (currentRole !== "GM") {
+        OBR.broadcast
+          .sendMessage(
+            getPluginId("roll-history-request"),
+            { requesterId: playerId },
+            { destination: "REMOTE" }
+          )
+          .catch(() => {});
       }
     };
 
@@ -266,18 +273,7 @@ export function PopoverTrays() {
 
     const unsubRole = OBR.player.onChange((player) => {
       role = player.role;
-    });
-
-    const unsubRoom = OBR.room.onMetadataChange((metadata) => {
-      const buffer = metadata[historyKey];
-      if (!Array.isArray(buffer) || buffer.length === 0) return;
-      const list = buffer as RoomRollHistory[];
-      gmRoomBufferRef.current = list;
-      const unseen = list.filter((item) => item?.id && !processedHistoryIdsRef.current.has(item.id));
-      if (unseen.length > 0) {
-        unseen.forEach((item) => trackProcessedId(item.id));
-        saveRollsBatchToDb(OBR.room.id, unseen, true);
-      }
+      myPlayerId = player.id;
     });
 
     const unsubBroadcast = OBR.broadcast.onMessage(
@@ -290,7 +286,6 @@ export function PopoverTrays() {
       }
     );
 
-    // Receive bulk history resync batches pushed by GM
     const unsubBatchSync = OBR.broadcast.onMessage(
       getPluginId("roll-history-sync-batch"),
       (event) => {
@@ -303,12 +298,58 @@ export function PopoverTrays() {
       }
     );
 
+    // GM automatically replies to late joiners with recent public history over broadcast
+    const unsubHistoryReq = OBR.broadcast.onMessage(
+      getPluginId("roll-history-request"),
+      async () => {
+        if (role !== "GM") return;
+        const now = Date.now();
+        if (now - lastCatchupSentAt < 1500) return;
+        lastCatchupSentAt = now;
+
+        const rows = await loadRoomRollsFromDb(OBR.room.id, 200);
+        const recentPublic = rows.filter((item) => !item.hidden).slice(-45);
+        if (recentPublic.length === 0) return;
+
+        const chunkSize = 15;
+        for (let i = 0; i < recentPublic.length; i += chunkSize) {
+          await OBR.broadcast
+            .sendMessage(
+              getPluginId("roll-history-sync-batch"),
+              recentPublic.slice(i, i + chunkSize),
+              { destination: "REMOTE" }
+            )
+            .catch(() => {});
+        }
+      }
+    );
+
+    const unsubSummary = OBR.broadcast.onMessage(
+      getPluginId("session-summary-show"),
+      (event) => {
+        const payload = event.data as SessionSummaryPayload;
+        if (!payload || !Array.isArray(payload.players)) return;
+        try {
+          localStorage.setItem(SESSION_SUMMARY_STORAGE_KEY, JSON.stringify(payload));
+        } catch {
+          // Ignore storage issues
+        }
+        OBR.modal.open({
+          id: getPluginId("session-summary"),
+          url: `/popover.html?mode=summary&t=${payload.generatedAt || Date.now()}`,
+          width: 500,
+          height: 560,
+        });
+      }
+    );
+
     return () => {
       isMounted = false;
       unsubRole();
-      unsubRoom();
       unsubBroadcast();
       unsubBatchSync();
+      unsubHistoryReq();
+      unsubSummary();
     };
   }, []);
 

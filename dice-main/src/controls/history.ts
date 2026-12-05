@@ -32,6 +32,9 @@ export interface RoomRollHistory {
   playerName: string;
   playerColor: string;
   characterName?: string;
+  tokenId?: string;
+avatarUrl?: string;
+isSpecialCrit?: boolean;
   label?: string;
   groups: DiceGroupHistory[];
   dice?: { id: string; type: DiceType; style: DiceStyle; value: number }[];

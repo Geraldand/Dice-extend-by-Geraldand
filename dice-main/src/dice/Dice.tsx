@@ -1,17 +1,13 @@
 // File: src/dice/Dice.tsx
 import React from "react";
 import { Die } from "../types/Die";
-import { DieVisualOverride } from "../types/DiceRoll";
 import { DiceMesh } from "../meshes/DiceMesh";
 import { DiceMaterial } from "../materials/DiceMaterial";
 
-type DiceProps = JSX.IntrinsicElements["group"] & {
-  die: Die;
-  visualOverride?: DieVisualOverride;
-};
+type DiceProps = JSX.IntrinsicElements["group"] & { die: Die };
 
 export const Dice = React.forwardRef<THREE.Group, DiceProps>(
-  ({ die, visualOverride, children, ...props }, ref) => {
+  ({ die, children, ...props }, ref) => {
     return (
       <DiceMesh
         diceType={die.type}
@@ -19,7 +15,7 @@ export const Dice = React.forwardRef<THREE.Group, DiceProps>(
         sharp={die.style === "WALNUT"}
         ref={ref}
       >
-        <DiceMaterial diceStyle={die.style} visualOverride={visualOverride} />
+        <DiceMaterial diceStyle={die.style} />
         {children}
       </DiceMesh>
     );

@@ -3,7 +3,7 @@ import { Physics } from "@react-three/rapier";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { getDieFromDice } from "../helpers/getDieFromDice";
 import { TrayColliders } from "../colliders/TrayColliders";
-import { DiceRoll as DiceRollType, DieVisualOverride } from "../types/DiceRoll";
+import { DiceRoll as DiceRollType } from "../types/DiceRoll";
 import { DiceThrow } from "../types/DiceThrow";
 import { DiceTransform } from "../types/DiceTransform";
 import { Die } from "../types/Die";
@@ -31,12 +31,7 @@ export function DiceRoll({
     string,
     DiceTransform | null
   > | null>;
-  Dice: React.FC<
-    JSX.IntrinsicElements["group"] & {
-      die: Die;
-      visualOverride?: DieVisualOverride;
-    }
-  >;
+  Dice: React.FC<JSX.IntrinsicElements["group"] & { die: Die }>;
 }) {
   const allowPhysicsDebug = useDebugStore((state) => state.allowPhysicsDebug);
   const dice = useMemo(() => roll && getDieFromDice(roll), [roll]);
@@ -65,7 +60,6 @@ export function DiceRoll({
               userData={{ dieId: die.id }}
               key={die.id}
               die={die}
-              visualOverride={roll.dieOverrides?.[die.id]}
               position={[p.x, p.y, p.z]}
               quaternion={[r.x, r.y, r.z, r.w]}
             />
@@ -97,7 +91,6 @@ export function DiceRoll({
             >
               <Dice
                 die={die}
-                visualOverride={roll.dieOverrides?.[die.id]}
                 onClick={emptyCallback}
                 onPointerDown={emptyCallback}
               />
