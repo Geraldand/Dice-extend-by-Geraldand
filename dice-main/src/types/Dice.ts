@@ -69,6 +69,10 @@ export interface Dice {
    */
   combination?: "HIGHEST" | "LOWEST" | "SUM" | "NONE";
   bonus?: number;
+  /** Optional multiplier (+1 or -1) for bonus/penalty dice groups such as Bane (-1d4) */
+  sign?: 1 | -1;
+  /** Optional source label for status bonus dice (e.g. "祝福術") */
+  source?: string;
 }
 
 export function isDice(value: any): value is Dice {

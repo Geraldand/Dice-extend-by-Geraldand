@@ -1,5 +1,5 @@
 // File: src/plugin/DiceRollSync.tsx
-import { Advantage, useDiceControlsStore } from "../controls/store";
+import { useDiceControlsStore } from "../controls/store";
 import OBR from "@owlbear-rodeo/sdk";
 import { useEffect, useRef } from "react";
 import { useDiceRollStore } from "../dice/store";
@@ -16,8 +16,17 @@ import {
 } from "../controls/historyDb";
 import { usePreferencesStore } from "../controls/preferencesStore";
 import { isSpecialEasterEggRoll } from "../controls/CriticalEffectOverlay";
+import {
+  EXTERNAL_COMMAND_META_KEY,
+  EXTERNAL_ROLL_CHANNEL,
+  ExternalRollCommand,
+  consumePendingExternalRoll,
+  normalizeExternalCommand,
+  subscribeLocalExternalRoll,
+} from "./externalRollBridge";
 
 const MAX_TOTAL_PLAYER_META_BYTES = 14000;
+const MAX_BROADCAST_BYTES = 15000;
 
 const OWNED_ROLL_META_KEYS = new Set([
   getPluginId("roll"),
@@ -101,6 +110,8 @@ function extractDiceGroups(
       }));
       groups.push({
         combination: dieOrDice.combination || roll.combination || "SUM",
+        sign: dieOrDice.sign,
+        source: dieOrDice.source,
         dice: innerDice,
       });
     }
@@ -122,6 +133,64 @@ function extractDiceGroups(
   return groups;
 }
 
+function applyExternalCommandToControls(cmd: ExternalRollCommand) {
+  useDiceRollStore.setState({
+    roll: null,
+    rollValues: {},
+    rollThrows: {},
+    rollTransforms: {},
+  });
+
+  const state = useDiceControlsStore.getState();
+  const newCounts = { ...state.defaultDiceCounts };
+
+  if (Array.isArray(cmd.roll.dice)) {
+    // Handle D100+D10 pairs without double-adding the companion D10
+    let pendingD100Count = 0;
+    for (const incomingDie of cmd.roll.dice) {
+      const targetType = String(incomingDie?.type || "").toUpperCase();
+      if (targetType === "D100") {
+        pendingD100Count++;
+      }
+      if (targetType === "D10" && pendingD100Count > 0) {
+        pendingD100Count--;
+        continue;
+      }
+      const matchedDieId = Object.keys(state.diceById).find(
+        (id) => state.diceById[id].type.toUpperCase() === targetType
+      );
+      if (matchedDieId) {
+        newCounts[matchedDieId] = (newCounts[matchedDieId] || 0) + 1;
+      }
+    }
+  }
+
+  const modifiers = Array.isArray(cmd.roll.modifiers) ? cmd.roll.modifiers : [];
+  const hasStructuredFlat = modifiers.some((m) => m.kind === "FLAT_BONUS");
+  const baseBonus =
+    typeof cmd.roll.baseBonus === "number"
+      ? cmd.roll.baseBonus
+      : hasStructuredFlat
+      ? (cmd.roll.bonus || 0) -
+        modifiers
+          .filter((m) => m.kind === "FLAT_BONUS")
+          .reduce((acc, m) => acc + (m.value || 0), 0)
+      : cmd.roll.bonus || 0;
+
+  state.setExternalRollContext({
+    counts: newCounts,
+    baseBonus,
+    baseAdvantage: cmd.roll.advantage ?? null,
+    label: cmd.roll.label || "",
+    characterName: cmd.characterName || "",
+    tokenId: cmd.tokenId,
+    rollType: cmd.rollType,
+    modifiers,
+  });
+
+  OBR.action.open().catch(() => {});
+}
+
 export function DiceRollSync() {
   const prevIds = useRef<string[]>([]);
   const prevThrowsJson = useRef<string>("");
@@ -129,17 +198,64 @@ export function DiceRollSync() {
   const isRollFinished = useRef(false);
   const otherPlayerMetaBytesRef = useRef<number>(0);
   const hasWrittenPlayerRollRef = useRef<boolean>(false);
-  const pendingExternalContext = useRef<{
-    tokenId?: string;
-    label?: string;
-    characterName?: string;
-  } | null>(null);
+  const handledCommandIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
-    OBR.player.getMetadata().then((meta) => {
+    const acceptCommand = (raw: unknown) => {
+      const cmd = normalizeExternalCommand(raw);
+      if (!cmd) return;
+      const seen = handledCommandIdsRef.current;
+      if (seen.has(cmd.id)) return;
+      seen.add(cmd.id);
+      if (seen.size > 60) {
+        const first = seen.values().next().value;
+        if (first) seen.delete(first);
+      }
+      applyExternalCommandToControls(cmd);
+    };
+
+    // Consume any command queued by background.ts while the action popover was closed
+    const pending = consumePendingExternalRoll();
+    if (pending) {
+      acceptCommand(pending);
+    }
+
+    const unsubLocalBc = subscribeLocalExternalRoll(acceptCommand);
+    const unsubExternalBroadcast = OBR.broadcast.onMessage(
+      EXTERNAL_ROLL_CHANNEL,
+      (event) => acceptCommand(event.data)
+    );
+
+    let clearingMeta = false;
+    const inspectPlayerMeta = (meta: Record<string, unknown> | undefined) => {
       otherPlayerMetaBytesRef.current = measureOtherPlayerMetaBytes(meta);
+      if (!meta || clearingMeta) return;
+      const raw = meta[EXTERNAL_COMMAND_META_KEY];
+      if (!raw) return;
+      clearingMeta = true;
+      acceptCommand(raw);
+      OBR.player
+        .setMetadata({ [EXTERNAL_COMMAND_META_KEY]: undefined })
+        .catch(() => {})
+        .finally(() => {
+          clearingMeta = false;
+        });
+    };
+
+    OBR.player.getMetadata().then((meta) => {
       hasWrittenPlayerRollRef.current = Boolean(meta[getPluginId("roll")]);
+      inspectPlayerMeta(meta);
     });
+
+    const unsubPlayer = OBR.player.onChange((player) => {
+      inspectPlayerMeta(player.metadata);
+    });
+
+    return () => {
+      unsubLocalBc();
+      unsubExternalBroadcast();
+      unsubPlayer();
+    };
   }, []);
 
   useEffect(
@@ -184,41 +300,45 @@ export function DiceRollSync() {
 
         if (changed) {
           const isHidden = Boolean(state.roll?.hidden);
+          const isFairnessTest = Boolean(state.roll?.isFairnessTest);
           const slimThrows = isHidden ? undefined : compactThrows(state.rollThrows);
           const values = isHidden ? undefined : state.rollValues;
           const slimTransforms = isHidden ? undefined : compactTransforms(state.rollTransforms);
           const rollId = state.roll && !isHidden ? currentRollId.current : undefined;
 
           // Always broadcast live 3D roll snapshot directly without touching metadata size limits
-          if (state.roll && !isHidden && rollId) {
+          if (state.roll && !isHidden && !isFairnessTest && rollId) {
             Promise.all([
               OBR.player.getConnectionId(),
               OBR.player.getId(),
               OBR.player.getName(),
               OBR.player.getColor(),
             ]).then(([connectionId, playerId, playerName, playerColor]) => {
+              const payload: Record<string, unknown> = {
+                rollId,
+                connectionId,
+                playerId,
+                playerName,
+                playerColor,
+                roll: state.roll,
+                rollThrows: slimThrows,
+                rollValues: values,
+                rollTransforms: slimTransforms,
+              };
+              // If giant pool (e.g. 40+ dice) nears 16KB broadcast ceiling, omit intermediate throws on finished frame
+              if (new Blob([JSON.stringify(payload)]).size > MAX_BROADCAST_BYTES) {
+                delete payload.rollThrows;
+              }
               OBR.broadcast
-                .sendMessage(
-                  getPluginId("popover-roll"),
-                  {
-                    rollId,
-                    connectionId,
-                    playerId,
-                    playerName,
-                    playerColor,
-                    roll: state.roll,
-                    rollThrows: slimThrows,
-                    rollValues: values,
-                    rollTransforms: slimTransforms,
-                  },
-                  { destination: "REMOTE" }
-                )
+                .sendMessage(getPluginId("popover-roll"), payload, {
+                  destination: "REMOTE",
+                })
                 .catch(() => {});
             });
           }
 
           // Only update player.metadata when total size across all extensions fits safely under 16 kB
-          if (!state.roll || isHidden) {
+          if (!state.roll || isHidden || isFairnessTest) {
             if (hasWrittenPlayerRollRef.current) {
               hasWrittenPlayerRollRef.current = false;
               OBR.player
@@ -259,7 +379,7 @@ export function DiceRollSync() {
             }
           }
 
-          if (currentIsFinished && !isRollFinished.current && state.roll) {
+          if (currentIsFinished && !isRollFinished.current && state.roll && !isFairnessTest) {
             isRollFinished.current = true;
             const currentRoll = state.roll;
 
@@ -270,15 +390,14 @@ export function DiceRollSync() {
             const criticalStatus = evaluateCriticalFromGroups(groups);
             const isSpecialCrit = isSpecialEasterEggRoll(currentRoll);
 
-            const resolvedLabel =
-              currentRoll.label || pendingExternalContext.current?.label || undefined;
-            const resolvedCharName =
-              currentRoll.characterName ||
-              pendingExternalContext.current?.characterName ||
-              undefined;
-            const resolvedTokenId = pendingExternalContext.current?.tokenId;
+            const resolvedLabel = currentRoll.label || undefined;
+            const resolvedCharName = currentRoll.characterName || undefined;
+            const resolvedTokenId = currentRoll.tokenId || undefined;
+            const isInitiativeRoll =
+              currentRoll.rollType === "INITIATIVE" ||
+              Boolean(resolvedLabel && resolvedLabel.includes("先攻"));
 
-            if (resolvedTokenId && resolvedLabel && resolvedLabel.includes("先攻")) {
+            if (resolvedTokenId && isInitiativeRoll) {
               OBR.broadcast
                 .sendMessage(
                   "rodeo.owlbear.dice/initiative-result",
@@ -290,7 +409,6 @@ export function DiceRollSync() {
                 )
                 .catch(() => {});
             }
-            pendingExternalContext.current = null;
 
             const prefs = usePreferencesStore.getState();
 
@@ -326,6 +444,8 @@ export function DiceRollSync() {
                 groups,
                 total: diceTotal,
                 bonus,
+                baseBonus: currentRoll.baseBonus,
+                modifiers: currentRoll.modifiers,
                 criticalStatus,
                 isSpecialCrit,
                 hidden: isHidden,
@@ -339,7 +459,7 @@ export function DiceRollSync() {
               if (!isHidden) {
                 OBR.broadcast
                   .sendMessage(getPluginId("roll-history-add"), historyEntry, {
-                    destination: "ALL",
+                    destination: "REMOTE",
                   })
                   .catch(() => {});
               }
@@ -351,71 +471,6 @@ export function DiceRollSync() {
       }),
     []
   );
-
-  // Listen for external roll commands and keep player metadata size estimate up to date
-  useEffect(() => {
-    let isHandling = false;
-
-    return OBR.player.onChange((player) => {
-      otherPlayerMetaBytesRef.current = measureOtherPlayerMetaBytes(player.metadata);
-
-      const command = player.metadata[getPluginId("external-command")] as any;
-      if (command && command.roll && !isHandling) {
-        const incomingLabel = typeof command.roll.label === "string" ? command.roll.label : "";
-        const incomingChar =
-          typeof command.characterName === "string" ? command.characterName : "";
-        const incomingAdv: Advantage =
-          command.roll.advantage === "ADVANTAGE" || command.roll.advantage === "DISADVANTAGE"
-            ? command.roll.advantage
-            : null;
-
-        pendingExternalContext.current = {
-          tokenId: command.tokenId,
-          label: incomingLabel,
-          characterName: incomingChar,
-        };
-        isHandling = true;
-
-        OBR.player
-          .setMetadata({ [getPluginId("external-command")]: undefined })
-          .catch(() => {})
-          .finally(() => {
-            useDiceRollStore.setState({
-              roll: null,
-              rollValues: {},
-              rollThrows: {},
-              rollTransforms: {},
-            });
-
-            const state = useDiceControlsStore.getState();
-            const newCounts = { ...state.defaultDiceCounts };
-
-            if (Array.isArray(command.roll.dice)) {
-              command.roll.dice.forEach((incomingDie: any) => {
-                const targetType = String(incomingDie.type || "").toUpperCase();
-                const matchedDieId = Object.keys(state.diceById).find(
-                  (id) => state.diceById[id].type.toUpperCase() === targetType
-                );
-                if (matchedDieId) {
-                  newCounts[matchedDieId] = (newCounts[matchedDieId] || 0) + 1;
-                }
-              });
-            }
-
-            useDiceControlsStore.setState({
-              diceCounts: newCounts,
-              diceBonus: command.roll.bonus || 0,
-              diceAdvantage: incomingAdv,
-              diceLabel: incomingLabel,
-              diceCharacterName: incomingChar,
-            });
-
-            OBR.action.open().catch(() => {});
-            isHandling = false;
-          });
-      }
-    });
-  }, []);
 
   return null;
 }

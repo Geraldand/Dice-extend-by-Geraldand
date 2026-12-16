@@ -5,7 +5,11 @@ import { Advantage, DiceCounts } from "./store";
 import { Die } from "../types/Die";
 import { DiceType } from "../types/DiceType";
 import { DiceStyle } from "../types/DiceStyle";
-import { CriticalEffectTheme, FumbleEffectTheme } from "../types/DiceRoll";
+import {
+  CriticalEffectTheme,
+  FumbleEffectTheme,
+  RollModifierEntry,
+} from "../types/DiceRoll";
 
 export interface RecentRoll {
   counts: DiceCounts;
@@ -17,6 +21,8 @@ export interface RecentRoll {
 
 export interface DiceGroupHistory {
   combination: "SUM" | "NONE" | "HIGHEST" | "LOWEST";
+  sign?: 1 | -1;
+  source?: string;
   dice: {
     id: string;
     type: DiceType;
@@ -33,13 +39,15 @@ export interface RoomRollHistory {
   playerColor: string;
   characterName?: string;
   tokenId?: string;
-avatarUrl?: string;
-isSpecialCrit?: boolean;
+  avatarUrl?: string;
+  isSpecialCrit?: boolean;
   label?: string;
   groups: DiceGroupHistory[];
   dice?: { id: string; type: DiceType; style: DiceStyle; value: number }[];
   total: number;
   bonus: number;
+  baseBonus?: number;
+  modifiers?: RollModifierEntry[];
   combination?: "SUM" | "NONE" | "HIGHEST" | "LOWEST";
   criticalStatus?: "SUCCESS" | "FAILURE" | null;
   hidden?: boolean;

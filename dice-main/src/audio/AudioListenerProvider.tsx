@@ -14,19 +14,31 @@ export function AudioListenerProvider({
   volume: number;
 }) {
   const { camera } = useThree();
-  const [listener, setListener] = useState<THREE.AudioListener | null>(null);
-
-  useEffect(() => {
-    if (listener === null) {
-      const createListener = () => {
-        setListener(new THREE.AudioListener());
-        window.removeEventListener("click", createListener);
-      };
-      window.addEventListener("click", createListener);
-      return () => {
-        window.removeEventListener("click", createListener);
-      };
+  const [listener] = useState<THREE.AudioListener | null>(() => {
+    try {
+      return new THREE.AudioListener();
+    } catch {
+      return null;
     }
+  });
+
+  // Unlock/resume WebAudio context on any user gesture so external & remote rolls stay audible
+  useEffect(() => {
+    if (!listener) return;
+    const resume = () => {
+      if (listener.context && listener.context.state === "suspended") {
+        listener.context.resume().catch(() => {});
+      }
+    };
+    resume();
+    window.addEventListener("pointerdown", resume, { passive: true });
+    window.addEventListener("click", resume, { passive: true });
+    window.addEventListener("keydown", resume, { passive: true });
+    return () => {
+      window.removeEventListener("pointerdown", resume);
+      window.removeEventListener("click", resume);
+      window.removeEventListener("keydown", resume);
+    };
   }, [listener]);
 
   useEffect(() => {

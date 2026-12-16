@@ -1,21 +1,12 @@
 // File: src/plugin/PopoverTray.tsx
-import { Environment } from "@react-three/drei";
-import { Canvas } from "@react-three/fiber";
 import { Player } from "@owlbear-rodeo/sdk";
 import { useEffect, useMemo, useState, useRef } from "react";
 import Box from "@mui/material/Box";
 import Slide from "@mui/material/Slide";
 import Typography from "@mui/material/Typography";
-import { useTheme } from "@mui/material/styles";
 import Paper from "@mui/material/Paper";
 
-import environment from "../environment.hdr";
 import { usePlayerDice } from "./usePlayerDice";
-import { PlayerDiceRoll } from "./PlayerDiceRoll";
-import { AudioListenerProvider } from "../audio/AudioListenerProvider";
-import { Tray } from "../tray/Tray";
-import { TraySuspense } from "../tray/TraySuspense";
-import { AnimatedPlayerCamera } from "./AnimatedPlayerCamera";
 import { CriticalEffectOverlay } from "../controls/CriticalEffectOverlay";
 import {
   getCritFailureMeta,
@@ -89,12 +80,9 @@ export function PopoverTray({
     diceRoll,
     finalValue,
     finishedRolling,
-    finishedRollTransforms,
     criticalStatus,
   } = usePlayerDice(player);
 
-  const theme = useTheme();
-  const trayVolume = usePreferencesStore((state) => state.trayVolume);
   const effectIntensity = usePreferencesStore((state) => state.effectIntensity);
   const localEffectTheme = usePreferencesStore((state) => state.effectTheme);
 
@@ -103,6 +91,7 @@ export function PopoverTray({
   const [rollingDisplayNum, setRollingDisplayNum] = useState<number | null>(null);
 
   const onToggleRef = useRef(onToggle);
+  const prevDismissCountRef = useRef(dismissAllCount);
   useEffect(() => {
     onToggleRef.current = onToggle;
   }, [onToggle]);
@@ -114,7 +103,8 @@ export function PopoverTray({
   }, [rollId]);
 
   useEffect(() => {
-    if (dismissAllCount > 0) {
+    if (dismissAllCount !== prevDismissCountRef.current) {
+      prevDismissCountRef.current = dismissAllCount;
       setTimedOut(true);
     }
   }, [dismissAllCount]);
@@ -176,10 +166,11 @@ export function PopoverTray({
         padding: "8px",
         opacity: isActive ? 1 : 0,
         pointerEvents: isActive && shouldShow ? "auto" : "none",
-        zIndex: isActive ? 2 : 1,
+        zIndex: isActive ? 6 : 1,
         transition: "opacity 150ms ease-in-out",
       }}
     >
+      {/* Lightweight HUD card; 3D WebGL stage is rendered once persistently in PopoverTrays */}
       <Slide direction="up" in={shouldShow}>
         <Paper
           elevation={8}
@@ -193,28 +184,11 @@ export function PopoverTray({
               finishedRolling && critColor
                 ? `1.5px solid ${critColor}`
                 : "1px solid rgba(255,255,255,0.08)",
-            backgroundColor:
-              theme.palette.mode === "dark"
-                ? "rgba(34, 38, 57, 0.85)"
-                : "rgba(255, 255, 255, 0.65)",
+            backgroundColor: "transparent",
+            backgroundImage: "none",
           }}
         >
-          <Box component="div" height="250px" width="250px" position="relative">
-            <TraySuspense>
-              <Canvas frameloop="demand">
-                <AudioListenerProvider volume={trayVolume}>
-                  <Environment files={environment} />
-                  <Tray />
-                  <PlayerDiceRoll player={player} />
-                  <AnimatedPlayerCamera
-                    rollTransforms={
-                      finishedRolling ? finishedRollTransforms : undefined
-                    }
-                  />
-                </AudioListenerProvider>
-              </Canvas>
-            </TraySuspense>
-          </Box>
+          <Box component="div" height="250px" width="250px" position="relative" />
 
           <CriticalEffectOverlay
             status={finishedRolling ? criticalStatus : null}
@@ -277,6 +251,24 @@ export function PopoverTray({
                 noWrap
               >
                 {diceRoll.label}
+              </Typography>
+            )}
+            {diceRoll?.modifiers && diceRoll.modifiers.length > 0 && (
+              <Typography
+                variant="caption"
+                lineHeight={1.1}
+                sx={{ maxWidth: "100%", fontSize: "0.64rem", color: "#d8b4fe", fontWeight: 700 }}
+                noWrap
+              >
+                {diceRoll.modifiers
+                  .map((m) =>
+                    m.kind === "FLAT_BONUS"
+                      ? `${m.source}${(m.value || 0) >= 0 ? "+" : ""}${m.value || 0}`
+                      : m.kind === "BONUS_DICE" && m.dice
+                      ? `${m.source}${m.dice.sign === -1 ? "-" : "+"}${m.dice.count}${m.dice.type.toLowerCase()}`
+                      : `${m.source}(${m.kind === "ADVANTAGE" ? "優" : "劣"})`
+                  )
+                  .join("・")}
               </Typography>
             )}
           </Box>

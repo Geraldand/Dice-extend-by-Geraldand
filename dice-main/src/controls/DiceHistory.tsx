@@ -28,8 +28,6 @@ import {
   clearRoomRollsInDb,
   evaluateCriticalFromGroups,
   loadRoomRollsFromDb,
-  saveRollsBatchToDb,
-  saveRollToDb,
   subscribeLocalHistorySync,
 } from "./historyDb";
 import { Advantage, useDiceControlsStore } from "./store";
@@ -72,27 +70,33 @@ function CompactDiceRow({
   let sortedDice = [...group.dice];
 
   if (combination === "HIGHEST" || combination === "LOWEST") {
-    const d20s = sortedDice.filter((d) => d.type === "D20");
-    const others = sortedDice.filter((d) => d.type !== "D20");
-    if (combination === "HIGHEST") d20s.sort((a, b) => b.value - a.value);
-    else d20s.sort((a, b) => a.value - b.value);
-    if (d20s.length >= 2) discardedId = d20s[d20s.length - 1].id;
-    sortedDice = [...d20s, ...others];
+    if (combination === "HIGHEST") sortedDice.sort((a, b) => b.value - a.value);
+    else sortedDice.sort((a, b) => a.value - b.value);
+    if (sortedDice.length >= 2) discardedId = sortedDice[sortedDice.length - 1].id;
   }
+
+  const groupPrefix = group.sign === -1 ? "-" : groupIdx > 0 ? "+" : "";
 
   return (
     <React.Fragment>
-      {groupIdx > 0 && (
-        <Typography variant="caption" sx={{ color: "text.secondary", mx: 0.15, fontWeight: 700 }}>
-          +
+      {groupPrefix && (
+        <Typography
+          variant="caption"
+          sx={{
+            color: group.sign === -1 ? "#fb7185" : "text.secondary",
+            mx: 0.15,
+            fontWeight: 700,
+          }}
+        >
+          {groupPrefix}
         </Typography>
       )}
       {sortedDice.map((d, i) => {
         const isDiscarded = d.id === discardedId;
         const isAdvantagePair =
           (combination === "HIGHEST" || combination === "LOWEST") &&
-          d.type === "D20" &&
-          sortedDice[i + 1]?.type === "D20";
+          sortedDice.length >= 2 &&
+          i < sortedDice.length - 1;
         const separator = isAdvantagePair
           ? combination === "HIGHEST"
             ? ">"
@@ -244,6 +248,25 @@ function CompactHistoryRow({
               {log.bonus > 0 ? `+${log.bonus}` : log.bonus}
             </Typography>
           )}
+          {Array.isArray(log.modifiers) && log.modifiers.length > 0 && (
+            <Typography
+              variant="caption"
+              sx={{
+                px: 0.55,
+                py: 0.05,
+                borderRadius: "9999px",
+                fontSize: "0.62rem",
+                fontWeight: 700,
+                bgcolor: "rgba(156,129,216,0.22)",
+                color: "#d8b4fe",
+                ml: 0.25,
+              }}
+              noWrap
+            >
+              {log.modifiers.map((m) => m.source).slice(0, 2).join("・")}
+              {log.modifiers.length > 2 ? ` +${log.modifiers.length - 2}` : ""}
+            </Typography>
+          )}
         </Stack>
 
         <Stack direction="row" alignItems="center" gap={0.5} sx={{ flexShrink: 0 }}>
@@ -353,8 +376,8 @@ export function DiceHistory() {
         (event) => {
           const entry = event.data as RoomRollHistory;
           if (entry && entry.id && isMounted) {
+            // PopoverTrays persists incoming broadcast rolls; only update UI state here to avoid concurrent IDB writes
             setHistoryLog((prev) => mergeList(prev, [entry]));
-            saveRollToDb(OBR.room.id, entry, false).catch(() => {});
           }
         }
       );
@@ -365,7 +388,6 @@ export function DiceHistory() {
           const entries = event.data as RoomRollHistory[];
           if (Array.isArray(entries) && entries.length > 0 && isMounted) {
             setHistoryLog((prev) => mergeList(prev, entries));
-            saveRollsBatchToDb(OBR.room.id, entries, false).catch(() => {});
           }
         }
       );

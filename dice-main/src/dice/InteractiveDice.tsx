@@ -64,7 +64,7 @@ export function InteractiveDice(
         pointerDownPositionRef.current = { x: e.offsetX, y: e.offsetY };
       }
     },
-    [size.width, size.height]
+    [camera, size.width, size.height]
   );
 
   const reroll = useDiceRollStore((state) => state.reroll);
@@ -193,13 +193,15 @@ function findDragVelocity(history: DragState[]) {
     let avgDx = 0;
     let avgDz = 0;
     let avgSpeed = 0;
-    for (let i = 0; i < history.length - 2; i++) {
+    let samples = 0;
+    for (let i = 0; i < history.length - 1; i++) {
       const curr = history[i];
       const next = history[i + 1];
 
       const dx = next.p.x - curr.p.x;
       const dz = next.p.z - curr.p.z;
       const dt = next.t - curr.t;
+      if (dt <= 0) continue;
 
       const vx = dx / dt;
       const vz = dz / dt;
@@ -208,10 +210,13 @@ function findDragVelocity(history: DragState[]) {
       avgDx += dx;
       avgDz += dz;
       avgSpeed += speed;
+      samples++;
     }
-    avgDx / history.length;
-    avgDz / history.length;
-    avgSpeed / history.length;
+    if (samples > 0) {
+      avgDx /= samples;
+      avgDz /= samples;
+      avgSpeed /= samples;
+    }
 
     const deltaLength = Math.sqrt(avgDx * avgDx + avgDz * avgDz);
     if (!isNaN(deltaLength) && deltaLength !== 0) {

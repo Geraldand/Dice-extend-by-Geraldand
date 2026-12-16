@@ -218,16 +218,28 @@ function DicePickedControls() {
   const setAdvantage = useDiceControlsStore((state) => state.setDiceAdvantage);
   const diceLabel = useDiceControlsStore((state) => state.diceLabel);
   const diceCharacterName = useDiceControlsStore((state) => state.diceCharacterName);
+  const diceTokenId = useDiceControlsStore((state) => state.diceTokenId);
+  const diceRollType = useDiceControlsStore((state) => state.diceRollType);
+  const diceBaseBonus = useDiceControlsStore((state) => state.diceBaseBonus);
+  const diceAdvCancelled = useDiceControlsStore((state) => state.diceAdvCancelled);
+  const diceModifiers = useDiceControlsStore((state) => state.diceModifiers);
+  const disabledModifierIds = useDiceControlsStore((state) => state.disabledModifierIds);
+  const toggleModifier = useDiceControlsStore((state) => state.toggleModifier);
+  const clearExternalContext = useDiceControlsStore((state) => state.clearExternalContext);
   const setRollMeta = useDiceControlsStore((state) => state.setRollMeta);
   const resetDiceCounts = useDiceControlsStore(
     (state) => state.resetDiceCounts
   );
 
   const pushRecentRoll = useDiceHistoryStore((state) => state.pushRecentRoll);
+  const enabledModifiers = useMemo(
+    () => diceModifiers.filter((m) => !disabledModifierIds.includes(m.id)),
+    [diceModifiers, disabledModifierIds]
+  );
 
   function handleRoll() {
     if (hasDice && rollPressTime) {
-      const dice = getDiceToRoll(counts, advantage, diceById);
+      const dice = getDiceToRoll(counts, advantage, diceById, enabledModifiers);
       const activeTimeSeconds = (performance.now() - rollPressTime) / 1000;
       const speedMultiplier = Math.max(1, Math.min(10, activeTimeSeconds * 2));
       const prefs = usePreferencesStore.getState();
@@ -236,9 +248,13 @@ function DicePickedControls() {
         {
           dice,
           bonus,
+          baseBonus: enabledModifiers.length > 0 ? diceBaseBonus : undefined,
+          modifiers: enabledModifiers.length > 0 ? enabledModifiers : undefined,
           hidden,
           label: diceLabel || undefined,
           characterName: diceCharacterName || undefined,
+          tokenId: diceTokenId || undefined,
+          rollType: diceRollType || undefined,
           critTheme: prefs.effectTheme,
           fumbleTheme: prefs.fumbleTheme,
         },
@@ -268,7 +284,8 @@ function DicePickedControls() {
     resetDiceCounts();
     setBonus(0);
     setAdvantage(null);
-    setRollMeta("", "");
+    setRollMeta("", "", "", "");
+    clearExternalContext();
   }
 
   function handleCycleAdvantage(e: React.MouseEvent) {
@@ -548,29 +565,117 @@ function DicePickedControls() {
         </Stack>
       </Box>
 
-      {(diceLabel || diceCharacterName) && (
-        <Typography
-          variant="caption"
+      {(diceLabel || diceCharacterName || diceModifiers.length > 0 || diceAdvCancelled) && (
+        <Stack
+          alignItems="center"
+          gap={0.5}
+          onPointerDown={stopBubble}
+          onPointerUp={stopBubble}
+          onClick={stopBubble}
           sx={{
             position: "absolute",
             top: 52,
-            left: "50%",
-            transform: "translateX(-50%)",
-            px: 1.25,
-            py: 0.15,
-            borderRadius: "9999px",
-            bgcolor: "rgba(15, 23, 42, 0.65)",
-            color: "rgba(255, 255, 255, 0.88)",
-            fontWeight: 700,
-            maxWidth: "185px",
+            left: 8,
+            right: 8,
             pointerEvents: "none",
             zIndex: 10,
           }}
-          noWrap
         >
-          {diceCharacterName ? `${diceCharacterName}・` : ""}
-          {diceLabel}
-        </Typography>
+          {(diceLabel || diceCharacterName) && (
+            <Typography
+              variant="caption"
+              sx={{
+                px: 1.25,
+                py: 0.15,
+                borderRadius: "9999px",
+                bgcolor: "rgba(34, 38, 57, 0.78)",
+                color: "rgba(255, 255, 255, 0.92)",
+                fontWeight: 700,
+                maxWidth: "210px",
+              }}
+              noWrap
+            >
+              {diceCharacterName ? `${diceCharacterName}・` : ""}
+              {diceLabel}
+            </Typography>
+          )}
+          {(diceModifiers.length > 0 || diceAdvCancelled) && (
+            <Stack
+              direction="row"
+              flexWrap="wrap"
+              justifyContent="center"
+              gap={0.4}
+              sx={{ pointerEvents: "all", maxWidth: "100%" }}
+            >
+              {diceAdvCancelled && (
+                <Typography
+                  variant="caption"
+                  sx={{
+                    px: 0.75,
+                    py: 0.1,
+                    borderRadius: "9999px",
+                    fontSize: "0.66rem",
+                    fontWeight: 800,
+                    bgcolor: "rgba(156, 129, 216, 0.28)",
+                    color: "#d8b4fe",
+                    border: "1px solid rgba(187, 153, 255, 0.45)",
+                  }}
+                >
+                  優劣抵銷
+                </Typography>
+              )}
+              {diceModifiers.map((mod) => {
+                const disabled = disabledModifierIds.includes(mod.id);
+                const effectText =
+                  mod.kind === "FLAT_BONUS"
+                    ? `${(mod.value || 0) >= 0 ? "+" : ""}${mod.value || 0}`
+                    : mod.kind === "BONUS_DICE" && mod.dice
+                    ? `${mod.dice.sign === -1 ? "-" : "+"}${mod.dice.count}${mod.dice.type.toLowerCase()}`
+                    : mod.kind === "ADVANTAGE"
+                    ? "優勢"
+                    : "劣勢";
+                const isPenalty =
+                  mod.kind === "DISADVANTAGE" ||
+                  (mod.kind === "FLAT_BONUS" && (mod.value || 0) < 0) ||
+                  (mod.kind === "BONUS_DICE" && mod.dice?.sign === -1);
+                return (
+                  <Tooltip
+                    key={mod.id}
+                    title={`${disabled ? "點擊重新套用" : "點擊暫時停用"}：${mod.source} ${effectText}${
+                      mod.remainingLabel ? `（${mod.remainingLabel}）` : ""
+                    }`}
+                    disableInteractive
+                  >
+                    <ButtonBase
+                      onClick={(e: React.MouseEvent) => {
+                        e.stopPropagation();
+                        toggleModifier(mod.id);
+                      }}
+                      sx={{
+                        px: 0.8,
+                        py: 0.15,
+                        borderRadius: "9999px",
+                        fontSize: "0.66rem",
+                        fontWeight: 800,
+                        opacity: disabled ? 0.42 : 1,
+                        textDecoration: disabled ? "line-through" : "none",
+                        bgcolor: isPenalty
+                          ? "rgba(244, 63, 94, 0.25)"
+                          : "rgba(156, 129, 216, 0.28)",
+                        color: isPenalty ? "#fda4af" : "#e9d5ff",
+                        border: isPenalty
+                          ? "1px solid rgba(251, 113, 133, 0.55)"
+                          : "1px solid rgba(187, 153, 255, 0.55)",
+                      }}
+                    >
+                      {mod.source} {effectText}
+                    </ButtonBase>
+                  </Tooltip>
+                );
+              })}
+            </Stack>
+          )}
+        </Stack>
       )}
     </>
   );

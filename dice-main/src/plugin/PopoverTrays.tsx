@@ -8,8 +8,17 @@ import { useTheme } from "@mui/material/styles";
 import CloseRounded from "@mui/icons-material/CloseRounded";
 import ChevronLeftRounded from "@mui/icons-material/ChevronLeftRounded";
 import ChevronRightRounded from "@mui/icons-material/ChevronRightRounded";
+import { Canvas } from "@react-three/fiber";
+import { Environment } from "@react-three/drei";
 
+import environment from "../environment.hdr";
 import { PopoverTray } from "./PopoverTray";
+import { PlayerDiceRoll } from "./PlayerDiceRoll";
+import { AnimatedPlayerCamera } from "./AnimatedPlayerCamera";
+import { usePlayerDice } from "./usePlayerDice";
+import { AudioListenerProvider } from "../audio/AudioListenerProvider";
+import { Tray } from "../tray/Tray";
+import { TraySuspense } from "../tray/TraySuspense";
 import { getPluginId } from "./getPluginId";
 import { RoomRollHistory } from "../controls/history";
 import { DiceRoll } from "../types/DiceRoll";
@@ -40,6 +49,55 @@ interface BroadcastRollPayload {
   rollTransforms?: Record<string, DiceTransform | null>;
 }
 
+function SharedRemoteDiceStage({
+  player,
+  visible,
+}: {
+  player?: Player;
+  visible: boolean;
+}) {
+  const trayVolume = usePreferencesStore((state) => state.trayVolume);
+  const { finishedRolling, finishedRollTransforms } = usePlayerDice(player);
+
+  return (
+    <Box
+      component="div"
+      sx={{
+        position: "absolute",
+        top: "9px",
+        left: "9px",
+        width: "248px",
+        height: "250px",
+        borderTopLeftRadius: "31px",
+        borderTopRightRadius: "31px",
+        borderBottomLeftRadius: 0,
+        borderBottomRightRadius: 0,
+        overflow: "hidden",
+        zIndex: 3,
+        pointerEvents: "none",
+        bgcolor: "transparent",
+        opacity: visible ? 1 : 0,
+        transition: "opacity 140ms ease-out",
+      }}
+    >
+      <TraySuspense>
+        <Canvas frameloop="demand">
+          <AudioListenerProvider volume={trayVolume}>
+            <Environment files={environment} />
+            <Tray />
+            {visible && player && <PlayerDiceRoll key={player.connectionId} player={player} />}
+            <AnimatedPlayerCamera
+              rollTransforms={
+                visible && finishedRolling ? finishedRollTransforms : undefined
+              }
+            />
+          </AudioListenerProvider>
+        </Canvas>
+      </TraySuspense>
+    </Box>
+  );
+}
+
 export function PopoverTrays() {
   const theme = useTheme();
   const [players, setPlayers] = useState<Player[]>([]);
@@ -50,20 +108,38 @@ export function PopoverTrays() {
   const [activeConnectionId, setActiveConnectionId] = useState<string | null>(null);
 
   const lastSeenRollIdRef = useRef<Record<string, string>>({});
+  const seenRollIdsByConnRef = useRef<Record<string, Set<string>>>({});
   const processedHistoryIdsRef = useRef<Set<string>>(new Set());
 
-  const activatePlayerTray = useCallback((connectionId: string, rollId: string) => {
-    lastSeenRollIdRef.current[connectionId] = rollId;
-    setRollIds((prev) => ({
-      ...prev,
-      [connectionId]: rollId,
-    }));
-    setVisibleTrays((prev) => [
-      ...prev.filter((id) => id !== connectionId),
-      connectionId,
-    ]);
-    setActiveConnectionId(connectionId);
+  const recordConnRollId = useCallback((connectionId: string, rollId: string) => {
+    let seen = seenRollIdsByConnRef.current[connectionId];
+    if (!seen) {
+      seen = new Set<string>();
+      seenRollIdsByConnRef.current[connectionId] = seen;
+    }
+    seen.add(rollId);
+    if (seen.size > 24) {
+      const oldest = seen.values().next().value;
+      if (oldest) seen.delete(oldest);
+    }
   }, []);
+
+  const activatePlayerTray = useCallback(
+    (connectionId: string, rollId: string) => {
+      lastSeenRollIdRef.current[connectionId] = rollId;
+      recordConnRollId(connectionId, rollId);
+      setRollIds((prev) => ({
+        ...prev,
+        [connectionId]: rollId,
+      }));
+      setVisibleTrays((prev) => [
+        ...prev.filter((id) => id !== connectionId),
+        connectionId,
+      ]);
+      setActiveConnectionId(connectionId);
+    },
+    [recordConnRollId]
+  );
 
   const processIncomingPlayer = useCallback(
     (player: Player, incomingRollId?: string) => {
@@ -77,6 +153,16 @@ export function PopoverTrays() {
         incomingRollId ||
         (player.metadata?.[getPluginId("rollId")] as string | undefined) ||
         JSON.stringify(throws || roll);
+
+      // Ignore older player.metadata snapshots that arrive after a newer popover-roll broadcast
+      const seen = seenRollIdsByConnRef.current[player.connectionId];
+      if (
+        resolvedRollId &&
+        seen?.has(resolvedRollId) &&
+        lastSeenRollIdRef.current[player.connectionId] !== resolvedRollId
+      ) {
+        return;
+      }
 
       setCachedPlayers((prev) => ({
         ...prev,
@@ -222,7 +308,7 @@ export function PopoverTrays() {
 
       await saveRollToDb(OBR.room.id, normalizedEntry, true);
 
-      const isRemoteRoll = !myPlayerId || entry.playerId !== myPlayerId;
+      const isRemoteRoll = Boolean(myPlayerId) && entry.playerId !== myPlayerId;
       if (triggerAudio && isRemoteRoll && resolvedCrit) {
         const prefs = usePreferencesStore.getState();
         if (prefs.effectIntensity !== "off") {
@@ -248,7 +334,7 @@ export function PopoverTrays() {
       if (Array.isArray(legacyBuffer) && legacyBuffer.length > 0) {
         const list = legacyBuffer as RoomRollHistory[];
         list.forEach((item) => {
-          if (item?.id) processedHistoryIdsRef.current.add(item.id);
+          if (item?.id) trackProcessedId(item.id);
         });
         await saveRollsBatchToDb(OBR.room.id, list, true);
       }
@@ -292,13 +378,13 @@ export function PopoverTrays() {
         const entries = event.data as RoomRollHistory[];
         if (!Array.isArray(entries) || entries.length === 0) return;
         entries.forEach((item) => {
-          if (item?.id) processedHistoryIdsRef.current.add(item.id);
+          if (item?.id) trackProcessedId(item.id);
         });
         saveRollsBatchToDb(OBR.room.id, entries, true);
       }
     );
 
-    // GM automatically replies to late joiners with recent public history over broadcast
+    // GM automatically replies to late joiners with UTF-8 byte-safe chunks (< 10KB each)
     const unsubHistoryReq = OBR.broadcast.onMessage(
       getPluginId("roll-history-request"),
       async () => {
@@ -311,14 +397,27 @@ export function PopoverTrays() {
         const recentPublic = rows.filter((item) => !item.hidden).slice(-45);
         if (recentPublic.length === 0) return;
 
-        const chunkSize = 15;
-        for (let i = 0; i < recentPublic.length; i += chunkSize) {
+        let batch: RoomRollHistory[] = [];
+        let batchBytes = 2;
+        for (const row of recentPublic) {
+          const rowBytes = new Blob([JSON.stringify(row)]).size + 1;
+          if (batch.length > 0 && (batchBytes + rowBytes > 10000 || batch.length >= 12)) {
+            await OBR.broadcast
+              .sendMessage(getPluginId("roll-history-sync-batch"), batch, {
+                destination: "REMOTE",
+              })
+              .catch(() => {});
+            batch = [];
+            batchBytes = 2;
+          }
+          batch.push(row);
+          batchBytes += rowBytes;
+        }
+        if (batch.length > 0) {
           await OBR.broadcast
-            .sendMessage(
-              getPluginId("roll-history-sync-batch"),
-              recentPublic.slice(i, i + chunkSize),
-              { destination: "REMOTE" }
-            )
+            .sendMessage(getPluginId("roll-history-sync-batch"), batch, {
+              destination: "REMOTE",
+            })
             .catch(() => {});
         }
       }
@@ -397,6 +496,13 @@ export function PopoverTrays() {
     return players.map((p) => cachedPlayers[p.connectionId] || p);
   }, [players, cachedPlayers]);
 
+  const activePlayer = useMemo(() => {
+    if (!activeConnectionId || !visibleTrays.includes(activeConnectionId)) {
+      return undefined;
+    }
+    return renderedPlayers.find((p) => p.connectionId === activeConnectionId);
+  }, [renderedPlayers, activeConnectionId, visibleTrays]);
+
   const hidden = visibleTrays.length === 0;
 
   useEffect(() => {
@@ -428,6 +534,9 @@ export function PopoverTrays() {
       top="0"
       overflow="hidden"
     >
+      {/* Single persistent warmed-up WebGL stage shared across all remote players */}
+      <SharedRemoteDiceStage player={activePlayer} visible={!hidden && Boolean(activePlayer)} />
+
       {renderedPlayers.map((player) => (
         <PopoverTray
           key={player.connectionId}

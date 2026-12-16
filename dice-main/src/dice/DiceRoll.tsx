@@ -41,18 +41,20 @@ export function DiceRoll({
   useEffect(() => {
     if (finishedTransforms) {
       setPaused(true);
-    } else {
-      requestAnimationFrame(() => {
-        setPaused(false);
-      });
+      return;
     }
+    const rafId = requestAnimationFrame(() => {
+      setPaused(false);
+    });
+    return () => cancelAnimationFrame(rafId);
   }, [finishedTransforms]);
 
   if (finishedTransforms) {
     return (
       <group>
         {dice?.map((die) => {
-          const dieTransform = finishedTransforms[die.id]!;
+          const dieTransform = finishedTransforms[die.id];
+          if (!dieTransform) return null;
           const p = dieTransform.position;
           const r = dieTransform.rotation;
           return (

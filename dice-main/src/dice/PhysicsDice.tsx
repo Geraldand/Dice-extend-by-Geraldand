@@ -120,7 +120,7 @@ export function PhysicsDice({
         }
       }
     },
-    [die.id, lockDice]
+    [die.id, lockDice, onRollFinished]
   );
 
   const handleFrame = useCallback(() => {
@@ -150,30 +150,56 @@ export function PhysicsDice({
   }, [checkRollFinished]);
 
   const listener = useAudioListener();
+  const listenerRef = useRef(listener);
+  listenerRef.current = listener;
+  const dieRef = useRef(die);
+  dieRef.current = die;
+  const activeSoundsRef = useRef<Set<THREE.PositionalAudio>>(new Set());
   const lastAudioTimeRef = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      activeSoundsRef.current.forEach((sound) => {
+        try {
+          if (sound.isPlaying) sound.stop();
+          sound.disconnect();
+        } catch {
+          // Ignore already disconnected audio
+        }
+      });
+      activeSoundsRef.current.clear();
+    };
+  }, []);
+
   const handleCollision = useCallback(
     ({ rigidBodyObject }: CollisionEnterPayload) => {
       if (performance.now() - lastAudioTimeRef.current < AUDIO_COOLDOWN) {
         return;
       }
       const group = ref.current;
-      // TODO: remove conditional when this gets merged https://github.com/pmndrs/react-three-rapier/pull/151/commits
+      const activeListener = listenerRef.current;
       const physicalMaterial: PhysicalMaterial =
         rigidBodyObject?.userData?.material || "LEATHER";
       const linvel = rigidBodyRef.current?.linvel();
-      if (group && physicalMaterial && linvel) {
+      if (group && physicalMaterial && linvel && activeListener) {
         const speed = magnitude(linvel);
-        const weightClass = getDieWeightClass(die);
+        const weightClass = getDieWeightClass(dieRef.current);
         const buffer = getNextBuffer(weightClass, physicalMaterial);
-        if (buffer && listener) {
-          const sound = new THREE.PositionalAudio(listener);
+        if (buffer) {
+          const sound = new THREE.PositionalAudio(activeListener);
           sound.setBuffer(buffer);
           sound.setRefDistance(3);
           sound.play();
-          // Modulate sound volume based off of the speed of the colliding dice
           sound.setVolume(Math.min(speed / 5, 0.7));
+          activeSoundsRef.current.add(sound);
           sound.onEnded = () => {
             group.remove(sound);
+            activeSoundsRef.current.delete(sound);
+            try {
+              sound.disconnect();
+            } catch {
+              // Ignore disconnect error
+            }
           };
           group.add(sound);
           lastAudioTimeRef.current = performance.now();

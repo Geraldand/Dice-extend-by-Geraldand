@@ -72,9 +72,6 @@ export function PartyTrays() {
                 : "rgba(241, 243, 249, 0.9)",
           },
         }}
-        // Keep mounted to allow the canvas to be ready
-        // during the open animation
-        keepMounted
       >
         <Stack
           pl="60px"

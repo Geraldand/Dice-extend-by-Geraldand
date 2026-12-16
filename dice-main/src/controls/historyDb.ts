@@ -171,8 +171,14 @@ export async function clearRoomRollsInDb(roomId: string): Promise<void> {
 
 async function trimRoomRecords(roomId: string): Promise<void> {
   const db = await openHistoryDb();
-  const all = await loadRoomRollsFromDb(roomId, MAX_RECORDS_PER_ROOM + 200);
+  const all = await new Promise<StoredRollRecord[]>((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, "readonly");
+    const request = tx.objectStore(STORE_NAME).index("roomId").getAll(IDBKeyRange.only(roomId));
+    request.onsuccess = () => resolve((request.result as StoredRollRecord[]) || []);
+    request.onerror = () => reject(request.error);
+  });
   if (all.length <= MAX_RECORDS_PER_ROOM) return;
+  all.sort((a, b) => a.timestamp - b.timestamp);
   const toDelete = all.slice(0, all.length - MAX_RECORDS_PER_ROOM);
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, "readwrite");

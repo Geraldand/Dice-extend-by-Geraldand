@@ -21,13 +21,21 @@ export function PreviewDiceRoll() {
   const counts = useDiceControlsStore((state) => state.diceCounts);
   const advantage = useDiceControlsStore((state) => state.diceAdvantage);
   const diceById = useDiceControlsStore((state) => state.diceById);
+  const customStyles = useDiceControlsStore((state) => state.customStyles);
+  const diceModifiers = useDiceControlsStore((state) => state.diceModifiers);
+  const disabledModifierIds = useDiceControlsStore(
+    (state) => state.disabledModifierIds
+  );
   const defaultDiceCounts = useDiceControlsStore(
     (state) => state.defaultDiceCounts
   );
 
   const diceRoll = useMemo<DiceRoll>(() => {
-    return { dice: getDiceToRoll(counts, advantage, diceById) };
-  }, [counts, advantage, diceById]);
+    const enabledMods = diceModifiers.filter(
+      (m) => !disabledModifierIds.includes(m.id)
+    );
+    return { dice: getDiceToRoll(counts, advantage, diceById, enabledMods) };
+  }, [counts, advantage, diceById, customStyles, diceModifiers, disabledModifierIds]);
 
   const dice = useMemo(() => getDieFromDice(diceRoll), [diceRoll]);
 
@@ -84,7 +92,12 @@ export function PreviewDiceRoll() {
       return () => {
         clearTimeout(timeout);
         if (sound) {
-          sound.stop();
+          try {
+            if (sound.isPlaying) sound.stop();
+            sound.disconnect();
+          } catch {
+            // Ignore cleanup errors
+          }
           group.remove(sound);
         }
       };

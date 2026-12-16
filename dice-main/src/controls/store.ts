@@ -7,9 +7,46 @@ import { DiceSet } from "../types/DiceSet";
 import { Die } from "../types/Die";
 import { generateDiceId } from "../helpers/generateDiceId";
 import { DiceStyle } from "../types/DiceStyle";
+import { RollModifierEntry } from "../types/DiceRoll";
 
 export type Advantage = "ADVANTAGE" | "DISADVANTAGE" | null;
 export type DiceCounts = Record<string, number>;
+
+export function resolveAdvantageWithModifiers(
+  baseAdvantage: Advantage,
+  modifiers: RollModifierEntry[],
+  disabledIds: string[]
+): { effective: Advantage; cancelled: boolean } {
+  const disabled = new Set(disabledIds);
+  let hasAdv = baseAdvantage === "ADVANTAGE";
+  let hasDis = baseAdvantage === "DISADVANTAGE";
+  for (const mod of modifiers) {
+    if (disabled.has(mod.id)) continue;
+    if (mod.kind === "ADVANTAGE") hasAdv = true;
+    if (mod.kind === "DISADVANTAGE") hasDis = true;
+  }
+  if (hasAdv && hasDis) {
+    return { effective: null, cancelled: true };
+  }
+  if (hasAdv) return { effective: "ADVANTAGE", cancelled: false };
+  if (hasDis) return { effective: "DISADVANTAGE", cancelled: false };
+  return { effective: null, cancelled: false };
+}
+
+export function computeFlatModifierSum(
+  modifiers: RollModifierEntry[],
+  disabledIds: string[]
+): number {
+  const disabled = new Set(disabledIds);
+  let sum = 0;
+  for (const mod of modifiers) {
+    if (disabled.has(mod.id)) continue;
+    if (mod.kind === "FLAT_BONUS" && typeof mod.value === "number") {
+      sum += mod.value;
+    }
+  }
+  return sum;
+}
 
 interface DiceControlsState {
   diceSet: DiceSet;
@@ -17,10 +54,17 @@ interface DiceControlsState {
   defaultDiceCounts: DiceCounts;
   diceCounts: DiceCounts;
   diceBonus: number;
+  diceBaseBonus: number;
+  diceBaseAdvantage: Advantage;
   diceAdvantage: Advantage;
+  diceAdvCancelled: boolean;
   diceHidden: boolean;
   diceLabel: string;
   diceCharacterName: string;
+  diceTokenId: string;
+  diceRollType: string;
+  diceModifiers: RollModifierEntry[];
+  disabledModifierIds: string[];
   diceRollPressTime: number | null;
   fairnessTesterOpen: boolean;
   onboardingCompleted: boolean;
@@ -32,7 +76,19 @@ interface DiceControlsState {
   decrementDieCount: (id: string) => void;
   setDiceAdvantage: (advantage: Advantage) => void;
   setDiceBonus: (bonus: number) => void;
-  setRollMeta: (label: string, characterName?: string) => void;
+  setRollMeta: (label: string, characterName?: string, tokenId?: string, rollType?: string) => void;
+  setExternalRollContext: (params: {
+    counts: DiceCounts;
+    baseBonus: number;
+    baseAdvantage: Advantage;
+    label: string;
+    characterName: string;
+    tokenId?: string;
+    rollType?: string;
+    modifiers: RollModifierEntry[];
+  }) => void;
+  toggleModifier: (modifierId: string) => void;
+  clearExternalContext: () => void;
   toggleDiceHidden: () => void;
   setDiceRollPressTime: (time: number | null) => void;
   toggleFairnessTester: () => void;
@@ -46,9 +102,27 @@ const initialSet = diceSets[0];
 const initialDiceCounts = getDiceCountsFromSet(initialSet);
 const initialDiceById = getDiceByIdFromSet(initialSet);
 
-const savedStyles = localStorage.getItem("obr-custom-dice-styles");
-const initialCustomStyles = savedStyles ? JSON.parse(savedStyles) : {};
-const initialOnboarding = localStorage.getItem("obr-dice-onboarding-done") === "1";
+function readSavedCustomStyles(): Record<string, DiceStyle> {
+  try {
+    const raw = localStorage.getItem("obr-custom-dice-styles");
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function readSavedOnboarding(): boolean {
+  try {
+    return localStorage.getItem("obr-dice-onboarding-done") === "1";
+  } catch {
+    return false;
+  }
+}
+
+const initialCustomStyles = readSavedCustomStyles();
+const initialOnboarding = readSavedOnboarding();
 
 export const useDiceControlsStore = create<DiceControlsState>()(
   immer((set) => ({
@@ -57,10 +131,17 @@ export const useDiceControlsStore = create<DiceControlsState>()(
     defaultDiceCounts: initialDiceCounts,
     diceCounts: { ...initialDiceCounts },
     diceBonus: 0,
+    diceBaseBonus: 0,
+    diceBaseAdvantage: null,
     diceAdvantage: null,
+    diceAdvCancelled: false,
     diceHidden: false,
     diceLabel: "",
     diceCharacterName: "",
+    diceTokenId: "",
+    diceRollType: "",
+    diceModifiers: [],
+    disabledModifierIds: [],
     diceRollPressTime: null,
     fairnessTesterOpen: false,
     onboardingCompleted: initialOnboarding,
@@ -96,6 +177,7 @@ export const useDiceControlsStore = create<DiceControlsState>()(
     setDiceAdvantage(advantage) {
       set((state) => {
         state.diceAdvantage = advantage;
+        state.diceAdvCancelled = false;
       });
     },
     setDiceBonus(bonus) {
@@ -103,10 +185,69 @@ export const useDiceControlsStore = create<DiceControlsState>()(
         state.diceBonus = bonus;
       });
     },
-    setRollMeta(label, characterName = "") {
+    setRollMeta(label, characterName = "", tokenId = "", rollType = "") {
       set((state) => {
         state.diceLabel = label;
         state.diceCharacterName = characterName;
+        state.diceTokenId = tokenId;
+        state.diceRollType = rollType;
+      });
+    },
+    setExternalRollContext({
+      counts,
+      baseBonus,
+      baseAdvantage,
+      label,
+      characterName,
+      tokenId = "",
+      rollType = "",
+      modifiers,
+    }) {
+      set((state) => {
+        const flatModSum = computeFlatModifierSum(modifiers, []);
+        const resolvedAdv = resolveAdvantageWithModifiers(baseAdvantage, modifiers, []);
+        state.diceCounts = counts;
+        state.diceBaseBonus = baseBonus;
+        state.diceBonus = baseBonus + flatModSum;
+        state.diceBaseAdvantage = baseAdvantage;
+        state.diceAdvantage = resolvedAdv.effective;
+        state.diceAdvCancelled = resolvedAdv.cancelled;
+        state.diceLabel = label;
+        state.diceCharacterName = characterName;
+        state.diceTokenId = tokenId;
+        state.diceRollType = rollType;
+        state.diceModifiers = modifiers;
+        state.disabledModifierIds = [];
+      });
+    },
+    toggleModifier(modifierId) {
+      set((state) => {
+        const idx = state.disabledModifierIds.indexOf(modifierId);
+        if (idx >= 0) {
+          state.disabledModifierIds.splice(idx, 1);
+        } else {
+          state.disabledModifierIds.push(modifierId);
+        }
+        const flatModSum = computeFlatModifierSum(state.diceModifiers, state.disabledModifierIds);
+        state.diceBonus = state.diceBaseBonus + flatModSum;
+        const resolvedAdv = resolveAdvantageWithModifiers(
+          state.diceBaseAdvantage,
+          state.diceModifiers,
+          state.disabledModifierIds
+        );
+        state.diceAdvantage = resolvedAdv.effective;
+        state.diceAdvCancelled = resolvedAdv.cancelled;
+      });
+    },
+    clearExternalContext() {
+      set((state) => {
+        state.diceBaseBonus = 0;
+        state.diceBaseAdvantage = null;
+        state.diceAdvCancelled = false;
+        state.diceTokenId = "";
+        state.diceRollType = "";
+        state.diceModifiers = [];
+        state.disabledModifierIds = [];
       });
     },
     toggleDiceHidden() {
@@ -128,27 +269,43 @@ export const useDiceControlsStore = create<DiceControlsState>()(
       set((state) => {
         state.onboardingCompleted = completed;
       });
-      if (completed) localStorage.setItem("obr-dice-onboarding-done", "1");
+      try {
+        if (completed) localStorage.setItem("obr-dice-onboarding-done", "1");
+      } catch {
+        // Ignore restricted storage
+      }
     },
     setCustomStyle(id, style) {
       set((state) => {
         state.customStyles[id] = style;
       });
-      const currentStyles = JSON.parse(localStorage.getItem("obr-custom-dice-styles") || "{}");
-      currentStyles[id] = style;
-      localStorage.setItem("obr-custom-dice-styles", JSON.stringify(currentStyles));
+      try {
+        const currentStyles = readSavedCustomStyles();
+        currentStyles[id] = style;
+        localStorage.setItem("obr-custom-dice-styles", JSON.stringify(currentStyles));
+      } catch {
+        // Ignore restricted storage
+      }
     },
     setCustomStylesBatch(styles) {
       set((state) => {
         state.customStyles = { ...styles };
       });
-      localStorage.setItem("obr-custom-dice-styles", JSON.stringify(styles));
+      try {
+        localStorage.setItem("obr-custom-dice-styles", JSON.stringify(styles));
+      } catch {
+        // Ignore restricted storage
+      }
     },
     resetCustomStyles() {
       set((state) => {
         state.customStyles = {};
       });
-      localStorage.removeItem("obr-custom-dice-styles");
+      try {
+        localStorage.removeItem("obr-custom-dice-styles");
+      } catch {
+        // Ignore restricted storage
+      }
     },
   }))
 );
@@ -164,7 +321,8 @@ function getDiceByIdFromSet(diceSet: DiceSet): Record<string, Die> {
 export function getDiceToRoll(
   counts: DiceCounts,
   advantage: Advantage,
-  diceById: Record<string, Die>
+  diceById: Record<string, Die>,
+  enabledModifiers?: RollModifierEntry[]
 ): (Die | Dice)[] {
   const dice: (Die | Dice)[] = [];
   const customStyles = useDiceControlsStore.getState().customStyles;
@@ -222,5 +380,36 @@ export function getDiceToRoll(
       }
     }
   }
+
+  // Append status bonus/penalty dice as independent SUM groups so Advantage never duplicates them
+  if (Array.isArray(enabledModifiers)) {
+    const fallbackStyle = Object.values(diceById)[0]?.style || diceSets[0].dice[0].style;
+    for (const mod of enabledModifiers) {
+      if (mod.kind !== "BONUS_DICE" || !mod.dice) continue;
+      const targetType = mod.dice.type;
+      const matchedEntry = Object.entries(diceById).find(
+        ([, d]) => d.type.toUpperCase() === String(targetType).toUpperCase()
+      );
+      const style = matchedEntry
+        ? customStyles[matchedEntry[0]] || matchedEntry[1].style
+        : fallbackStyle;
+      const groupDice: Die[] = [];
+      const count = Math.max(1, Math.min(8, mod.dice.count || 1));
+      for (let i = 0; i < count; i++) {
+        groupDice.push({
+          id: generateDiceId(),
+          style,
+          type: targetType,
+        });
+      }
+      dice.push({
+        dice: groupDice,
+        combination: "SUM",
+        sign: mod.dice.sign === -1 ? -1 : 1,
+        source: mod.source,
+      });
+    }
+  }
+
   return dice;
 }

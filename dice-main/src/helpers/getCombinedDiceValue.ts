@@ -67,6 +67,7 @@ export function getCombinedDiceValue(
   }
 
   const bonus = dice.bonus || 0;
+  const sign = dice.sign === -1 ? -1 : 1;
 
   if (currentValues.length === 0 || dice.combination === "NONE") {
     if (dice.bonus === undefined) {
@@ -75,10 +76,10 @@ export function getCombinedDiceValue(
       return dice.bonus;
     }
   } else if (dice.combination === "HIGHEST") {
-    return Math.max(...currentValues) + bonus;
+    return Math.max(...currentValues) * sign + bonus;
   } else if (dice.combination === "LOWEST") {
-    return Math.min(...currentValues) + bonus;
+    return Math.min(...currentValues) * sign + bonus;
   } else {
-    return currentValues.reduce((a, b) => a + b) + bonus;
+    return currentValues.reduce((a, b) => a + b) * sign + bonus;
   }
 }

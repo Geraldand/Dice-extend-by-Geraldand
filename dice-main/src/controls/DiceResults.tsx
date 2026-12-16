@@ -153,9 +153,11 @@ function sortDice(
 function DiceResultsExpanded({
   diceRoll,
   rollValues,
+  isRoot = true,
 }: {
   diceRoll: DiceRoll;
   rollValues: Record<string, number>;
+  isRoot?: boolean;
 }) {
   const die = useMemo(
     () =>
@@ -163,45 +165,100 @@ function DiceResultsExpanded({
     [diceRoll, rollValues]
   );
   const dice = useMemo(() => diceRoll.dice.filter(isDice), [diceRoll]);
+  const isNegativeGroup = diceRoll.sign === -1;
 
   return (
     <Stack divider={<Divider />} gap={1}>
-      <Stack direction="row" flexWrap="wrap" gap={1} justifyContent="center">
-        {die.map((d, i) => (
-          <Stack direction="row" key={d.id} gap={1}>
-            <DicePreview diceStyle={d.style} diceType={d.type} size="small" />
-            <Typography lineHeight="28px" color="white">
-              {rollValues[d.id]}
+      {die.length > 0 && (
+        <Stack direction="row" flexWrap="wrap" gap={1} justifyContent="center" alignItems="center">
+          {diceRoll.source && (
+            <Typography variant="caption" sx={{ color: "#d8b4fe", fontWeight: 700 }}>
+              {diceRoll.source}
             </Typography>
-            {i < die.length - 1 && (
+          )}
+          {isNegativeGroup && (
+            <Typography lineHeight="28px" color="#fda4af" fontWeight={700}>
+              -
+            </Typography>
+          )}
+          {die.map((d, i) => (
+            <Stack direction="row" key={d.id} gap={1}>
+              <DicePreview diceStyle={d.style} diceType={d.type} size="small" />
               <Typography lineHeight="28px" color="white">
-                {combination(diceRoll)}
+                {rollValues[d.id]}
               </Typography>
-            )}
-          </Stack>
-        ))}
-        {die.length > 0 && (
-          <>
-            <Typography lineHeight="28px" color="white">
-              =
-            </Typography>
-            <Typography lineHeight="28px" color="white">
-              {getCombinedDiceValue(
-                { dice: die, combination: diceRoll.combination },
-                rollValues
+              {i < die.length - 1 && (
+                <Typography lineHeight="28px" color="white">
+                  {combination(diceRoll)}
+                </Typography>
               )}
-            </Typography>
-          </>
-        )}
-      </Stack>
+            </Stack>
+          ))}
+          <Typography lineHeight="28px" color="white">
+            =
+          </Typography>
+          <Typography lineHeight="28px" color={isNegativeGroup ? "#fda4af" : "white"}>
+            {getCombinedDiceValue(
+              { dice: die, combination: diceRoll.combination, sign: diceRoll.sign },
+              rollValues
+            )}
+          </Typography>
+        </Stack>
+      )}
       {dice.map((d, i) => (
-        <DiceResultsExpanded key={i} diceRoll={d} rollValues={rollValues} />
+        <DiceResultsExpanded key={i} diceRoll={d} rollValues={rollValues} isRoot={false} />
       ))}
-      {diceRoll.bonus && (
-        <Typography textAlign="center" lineHeight="28px" color="white">
-          {diceRoll.bonus > 0 && "+"}
-          {diceRoll.bonus}
-        </Typography>
+      {isRoot && diceRoll.modifiers && diceRoll.modifiers.length > 0 ? (
+        <Stack direction="row" flexWrap="wrap" gap={0.5} justifyContent="center" px={1}>
+          {typeof diceRoll.baseBonus === "number" && diceRoll.baseBonus !== 0 && (
+            <Typography
+              variant="caption"
+              sx={{
+                px: 0.75,
+                py: 0.15,
+                borderRadius: "9999px",
+                bgcolor: "rgba(255,255,255,0.12)",
+                color: "white",
+                fontWeight: 700,
+              }}
+            >
+              基礎 {diceRoll.baseBonus > 0 ? `+${diceRoll.baseBonus}` : diceRoll.baseBonus}
+            </Typography>
+          )}
+          {diceRoll.modifiers.map((mod) => {
+            const label =
+              mod.kind === "FLAT_BONUS"
+                ? `${(mod.value || 0) >= 0 ? "+" : ""}${mod.value || 0}`
+                : mod.kind === "BONUS_DICE" && mod.dice
+                ? `${mod.dice.sign === -1 ? "-" : "+"}${mod.dice.count}${mod.dice.type.toLowerCase()}`
+                : mod.kind === "ADVANTAGE"
+                ? "優勢"
+                : "劣勢";
+            return (
+              <Typography
+                key={mod.id}
+                variant="caption"
+                sx={{
+                  px: 0.75,
+                  py: 0.15,
+                  borderRadius: "9999px",
+                  bgcolor: "rgba(156,129,216,0.28)",
+                  color: "#e9d5ff",
+                  fontWeight: 700,
+                }}
+              >
+                {mod.source} {label}
+              </Typography>
+            );
+          })}
+        </Stack>
+      ) : (
+        diceRoll.bonus !== undefined &&
+        diceRoll.bonus !== 0 && (
+          <Typography textAlign="center" lineHeight="28px" color="white">
+            {diceRoll.bonus > 0 ? `+${diceRoll.bonus}` : diceRoll.bonus}
+          </Typography>
+        )
       )}
     </Stack>
   );

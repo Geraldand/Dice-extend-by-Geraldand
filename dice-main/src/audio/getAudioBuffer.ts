@@ -71,7 +71,11 @@ function loadBuffer(
   });
 }
 
+let buffersRequested = false;
+
 function loadBuffers() {
+  if (buffersRequested) return;
+  buffersRequested = true;
   const audioLoader = new THREE.AudioLoader();
 
   loadBuffer(heavyDice.a1, "HEAVY", "DICE", audioLoader);
@@ -115,10 +119,16 @@ function loadBuffers() {
   loadBuffer(mediumWood.a4, "MEDIUM", "WOOD", audioLoader);
   loadBuffer(mediumShake.a1, "MEDIUM", "SHAKE", audioLoader);
 
+  window.removeEventListener("pointerdown", loadBuffers);
   window.removeEventListener("click", loadBuffers);
 }
 
-window.addEventListener("click", loadBuffers);
+// Preload collision buffers immediately so external & remote rolls play sound without needing an iframe click first
+if (typeof window !== "undefined") {
+  loadBuffers();
+  window.addEventListener("pointerdown", loadBuffers, { passive: true });
+  window.addEventListener("click", loadBuffers, { passive: true });
+}
 
 export function getAudioBuffers(
   weightClass: WeightClass,

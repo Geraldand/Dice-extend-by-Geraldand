@@ -244,7 +244,7 @@ export function FairnessTester() {
       if (rollingDie) {
         setRolledDie(rollingDie);
         const dice = getDiceToRoll(counts, null, diceById);
-        startRoll({ dice, bonus: 0, hidden: true });
+        startRoll({ dice, bonus: 0, hidden: true, isFairnessTest: true });
         setActive(true);
         handleCountsReset();
       }
@@ -278,7 +278,7 @@ export function FairnessTester() {
             roll,
             state.rollValues as Record<string, number>
           );
-          if (value) {
+          if (value !== null) {
             setRolledValues((prev) => [...prev, value]);
           }
         }

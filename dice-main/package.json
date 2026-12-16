@@ -16,6 +16,7 @@
     "@mui/material": "^5.10.9",
     "@mui/x-charts": "^6.19.4",
     "@owlbear-rodeo/sdk": "^3.1.0",
+    "@react-spring/three": "~9.6.1",
     "@react-three/drei": "^9.77.4",
     "@react-three/fiber": "^8.13.4",
     "@react-three/rapier": "^1.1.1",

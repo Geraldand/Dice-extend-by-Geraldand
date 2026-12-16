@@ -89,16 +89,17 @@ export function InteractiveTray() {
   useEffect(() => {
     if (
       criticalStatus &&
+      !roll?.isFairnessTest &&
       triggerKey &&
       triggerKey !== lastSoundKeyRef.current &&
       effectIntensity !== "off"
     ) {
       lastSoundKeyRef.current = triggerKey;
       const activeTheme = roll?.critTheme || localEffectTheme;
-  const isSpecial = isSpecialEasterEggRoll(roll);
-  playCriticalSound(criticalStatus, critVolume, activeTheme, { isSpecial });
+      const isSpecial = isSpecialEasterEggRoll(roll);
+      playCriticalSound(criticalStatus, critVolume, activeTheme, { isSpecial });
     }
-  }, [criticalStatus, triggerKey, effectIntensity, critVolume, roll?.critTheme, localEffectTheme]);
+  }, [criticalStatus, triggerKey, effectIntensity, critVolume, roll?.critTheme, roll?.isFairnessTest, localEffectTheme]);
 
   const subtitleText = previewEffect
     ? ""
